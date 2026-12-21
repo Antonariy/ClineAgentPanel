@@ -363,9 +363,15 @@ async def run_session(session_id: str, payload: RunPayload) -> dict[str, Any]:
         response["notice"] = "сессия уже выполняется — сообщение отправлено как уточнение" + (
             f"; {dropped}" if dropped else ""
         )
-    elif result.get("via") == "enqueue":
-        response["notice"] = "рантайм сессии был остановлен — хаб поднял его заново" + (
+    elif result.get("via") == "reopen":
+        response["notice"] = "рантайм сессии был восстановлен — сообщение отправлено" + (
             f"; {dropped}" if dropped else ""
+        )
+    elif result.get("via") == "enqueue":
+        response["notice"] = (
+            "рантайм сессии не запустился — сообщение поставлено в очередь; "
+            "откройте диалог в Cline или создайте новую сессию"
+            + (f"; {dropped}" if dropped else "")
         )
     return response
 

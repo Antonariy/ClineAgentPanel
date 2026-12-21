@@ -580,8 +580,11 @@ class HubClient:
         * сессия уже выполняется — ``run.start`` молча игнорирует сообщение,
           поэтому используем ``session.send_input`` (подруливание);
         * рантайм сессии остановлен (обычно после перезапуска хаба) — хаб
-          отвечает ``session_not_found``; делаем повтор, затем фолбэк на
-          ``run.enqueue``, который поднимает рантайм заново;
+          отвечает ``session_not_found``; делаем повтор, затем пересоздаём
+          рантайм через ``session.create`` с тем же id (так же делает
+          десктопный Cline, открывая диалог из истории) и повторяем
+          ``run.start``; ``run.enqueue`` — только последний резерв, он
+          рантайм не поднимает (проверено: после него ход не начинается);
         * ``session.send_input`` и ``run.enqueue`` игнорируют вложения
           (проверено на нескольких формах payload), поэтому в ответе
           выставляется ``attachmentsDropped``.
@@ -606,6 +609,19 @@ class HubClient:
                 raise
             log.info("run.start недоступен (%s), поднимаю рантайм через run.enqueue", exc.code)
 
+        # run.enqueue возвращает ok, но рантайм не создаёт (проверено: после
+        # него ход не начинается). Поэтому сначала пересоздаём рантайм
+        # существующей сессии через session.create — как десктопный Cline,
+        # когда открывает диалог из истории.
+        if await self._reopen_session(session_id):
+            await asyncio.sleep(0.4)
+            try:
+                result = await self._run_start(session_id, text, mode, attachments)
+                result["via"] = "reopen"
+                return result
+            except HubError as exc:
+                log.info("run.start после восстановления рантайма не удался: %s", exc.code)
+
         try:
             queued = await self._command(
                 "run.enqueue",
@@ -628,6 +644,52 @@ class HubClient:
             "queuePosition": queued.get("queuePosition"),
             "attachmentsDropped": bool(attachments),
         }
+
+    async def _reopen_session(self, session_id: str) -> bool:
+        """Пересоздать рантайм существующей сессии (после перезапуска хаба).
+
+        Хаб не помнит рантаймы сессий после рестарта: ``run.start`` отвечает
+        ``session_not_found``, а ``run.enqueue`` возвращает ok, но ход не
+        начинается. Рабочий способ — повторить ``session.create`` с тем же
+        ``sessionId`` и сохранёнными настройками сессии (так же делает
+        десктопный Cline, когда открывает диалог из истории).
+        """
+        try:
+            got = await self._command(
+                "session.get", {"sessionId": session_id}, session_id=session_id, timeout=10.0
+            )
+        except HubError as exc:
+            log.info("session.get для восстановления не удался: %s", exc.code)
+            return False
+        session = got.get("session") or {}
+        metadata = dict(session.get("metadata") or {})
+        provider = metadata.get("provider")
+        model = metadata.get("model")
+        if not provider or not model:
+            fb_provider, fb_model = await self.default_provider_model()
+            provider = provider or fb_provider
+            model = model or fb_model
+        session_config: dict[str, Any] = {"sessionId": session_id}
+        if provider:
+            session_config["providerId"] = provider
+        if model:
+            session_config["modelId"] = model
+        if metadata.get("mode"):
+            session_config["mode"] = metadata["mode"]
+        payload: dict[str, Any] = {
+            "workspaceRoot": session.get("workspaceRoot") or session.get("cwd"),
+            "cwd": session.get("cwd"),
+            "sessionConfig": session_config,
+            "metadata": metadata,
+            "runtimeOptions": session.get("runtimeOptions") or {},
+        }
+        try:
+            await self._command("session.create", payload, session_id=session_id, timeout=30.0)
+        except HubError as exc:
+            log.info("session.create для восстановления не удался: %s (%s)", exc.code, exc.message)
+            return False
+        log.info("рантайм сессии %s восстановлен через session.create", session_id)
+        return True
 
     async def _session_status(self, session_id: str) -> str | None:
         """Статус сессии (running/idle/...), None если узнать не удалось."""
