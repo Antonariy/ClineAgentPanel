@@ -49,6 +49,7 @@ run-panel.ps1
 | GET | `/api/sessions` | список диалогов (без под-агентов и удалённых) |
 | GET | `/api/sessions?include_hidden=true` | то же, но со скрытыми (для отладки) |
 | POST | `/api/sessions` | `{cwd, provider?, model?}` → новая сессия |
+| DELETE | `/api/sessions/{id}` | удалить диалог: хаб стирает историю, панель — картинки и вложения |
 | POST | `/api/sessions/{id}/model` | `{provider, model}` → сменить модель сессии |
 | POST | `/api/sessions/{id}/reasoning` | `{effort: none|low|medium|high}` → глубина размышлений |
 | POST | `/api/sessions/{id}/run` | `{input, mode, attachments?}` → запуск хода |

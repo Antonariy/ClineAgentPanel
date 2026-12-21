@@ -447,6 +447,24 @@ class HubClient:
         messages = payload.get("messages")
         return messages if isinstance(messages, list) else []
 
+    async def delete_session(self, session_id: str) -> dict[str, Any]:
+        """Удалить диалог: хаб убирает сессию из session.list и стирает её историю.
+
+        Если сессия сейчас выполняется, ход сначала останавливается.
+        """
+        try:
+            status = await self._session_status(session_id)
+            if status == "running":
+                try:
+                    await self.abort(session_id)
+                except HubError as exc:
+                    log.info("abort перед удалением не удался: %s", exc.code)
+            return await self._command(
+                "session.delete", {"sessionId": session_id}, session_id=session_id, timeout=20.0
+            )
+        finally:
+            await self.unsubscribe(session_id)
+
     async def create_session(
         self,
         cwd: str,

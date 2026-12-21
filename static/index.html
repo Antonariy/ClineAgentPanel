@@ -42,9 +42,19 @@
   .aside-head strong { font-size: 13px; }
   .sessions { overflow-y: auto; flex: 1; }
   .session {
-    padding: 9px 12px; border-bottom: 1px solid var(--line); cursor: pointer; display: grid; gap: 2px;
+    position: relative; padding: 9px 36px 9px 12px; border-bottom: 1px solid var(--line); cursor: pointer; display: grid; gap: 2px;
   }
   .session:hover { background: var(--bubble); }
+  .session .del {
+    position: absolute; right: 6px; top: 6px; width: 24px; height: 24px; padding: 0;
+    display: grid; place-items: center; border-radius: 6px; cursor: pointer;
+    border: 1px solid transparent; background: transparent; color: var(--muted); opacity: .5;
+  }
+  .session:hover .del, .session .del:focus-visible { opacity: 1; }
+  .session .del:hover { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 40%, var(--line)); }
+  .session .del:disabled { opacity: .3; cursor: default; }
+  .session .del svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  @media (hover: none) { .session .del { opacity: .8; } }
   .session.active { background: color-mix(in srgb, var(--accent) 14%, transparent); box-shadow: inset 3px 0 0 var(--accent); }
   .session .path { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .session .title-row { display: flex; gap: 5px; align-items: baseline; }
@@ -780,6 +790,17 @@ async function loadSessions() {
     meta.appendChild(el('span', null, fmtTime(session.updatedAt)));
     node.appendChild(meta);
 
+    const del = el('button', 'del');
+    del.type = 'button';
+    del.title = 'Удалить диалог';
+    del.setAttribute('aria-label', 'Удалить диалог');
+    del.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V5h6v2M7 7l1 12h8l1-12M10 11v5M14 11v5"/></svg>';
+    del.addEventListener('click', (event) => {
+      event.stopPropagation();
+      deleteSession(session, del);
+    });
+    node.appendChild(del);
+
     node.title = `${session.title || ''}\n${session.cwd || ''}\n${session.sessionId}`;
     node.addEventListener('click', () => {
       closeDrawer();
@@ -791,6 +812,58 @@ async function loadSessions() {
   if (!state.current && state.sessions.length) {
     openSession(state.sessions[0]);
   }
+}
+
+// Удаление диалога: подтверждение -> DELETE /api/sessions/{id} -> обновить список
+async function deleteSession(session, button) {
+  const title = session.title || 'Без названия';
+  const question = session.status === 'running'
+    ? `Диалог «${title}» ещё выполняется.\n\nУдалить его? Ход будет остановлен, история удалится безвозвратно.`
+    : `Удалить диалог «${title}»?\n\nИстория сообщений удалится безвозвратно.`;
+  if (!window.confirm(question)) return false;
+  if (button) button.disabled = true;
+  try {
+    await api(`/api/sessions/${encodeURIComponent(session.sessionId)}`, { method: 'DELETE' });
+  } catch (err) {
+    if (button) button.disabled = false;
+    if (err.code !== 'unauthorized') setRunState('ошибка удаления: ' + err.message, 'bad');
+    return false;
+  }
+  const wasCurrent = Boolean(state.current && state.current.sessionId === session.sessionId);
+  if (wasCurrent) resetCurrent();
+  await loadSessions();
+  setRunState('диалог удалён', 'ok');
+  return true;
+}
+
+// Сбросить открытый диалог (после удаления текущего)
+function resetCurrent() {
+  state.current = null;
+  state.live = null;
+  state.approvals.clear();
+  state.attachments = [];
+  renderAttachments();
+  wsGen += 1;
+  if (state.ws) {
+    try { state.ws.close(); } catch (err) { /* сокет уже закрыт */ }
+    state.ws = null;
+  }
+  $('#chat-title').textContent = 'Сессия не выбрана';
+  $('#chat-title').title = '';
+  $('#m-title').textContent = 'Сессия не выбрана';
+  $('#m-title').title = '';
+  $('#chat-id').textContent = '';
+  const feed = $('#feed');
+  feed.textContent = '';
+  const hint = el('p', null, 'Выберите сессию слева или создайте новую.');
+  hint.style.color = 'var(--muted)';
+  feed.appendChild(hint);
+  setSendEnabled(false);
+  setAbortEnabled(false);
+  setSessionPickers(null);
+  setSessionMeta(null);
+  setRunState('');
+  markActive();
 }
 
 async function openSession(session) {

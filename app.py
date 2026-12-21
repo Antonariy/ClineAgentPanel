@@ -18,6 +18,7 @@ import logging
 import os
 import re
 import secrets
+import shutil
 import tempfile
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -252,6 +253,21 @@ def media_url(session_id: str, name: str) -> str:
     return f"/{safe_segment(session_id, SESSION_ID_RE, 'session')}/{Path(name).name}"
 
 
+def remove_session_files(session_id: str) -> dict[str, bool]:
+    """Удалить локальные файлы сессии: папку картинок и временные вложения."""
+    session = safe_segment(session_id, SESSION_ID_RE, "session")
+    removed: dict[str, bool] = {"media": False, "attachments": False}
+    media_dir = (MEDIA_DIR / session).resolve()
+    if MEDIA_DIR.resolve() in media_dir.parents and media_dir.is_dir():
+        shutil.rmtree(media_dir, ignore_errors=True)
+        removed["media"] = True
+    attach_dir = ATTACH_DIR / re.sub(r"[^A-Za-z0-9_.-]", "_", session_id)
+    if attach_dir.is_dir():
+        shutil.rmtree(attach_dir, ignore_errors=True)
+        removed["attachments"] = True
+    return removed
+
+
 # --- HTTP API -----------------------------------------------------------
 
 
@@ -336,6 +352,17 @@ async def create_session(payload: CreateSessionPayload) -> dict[str, Any]:
     if session_id:
         await hub.subscribe(session_id)
     return {"session": created, "sessionId": session_id, "provider": provider, "model": model}
+
+
+@app.delete("/api/sessions/{session_id}", dependencies=[Depends(require_auth)])
+async def delete_session(session_id: str) -> dict[str, Any]:
+    """Удалить диалог: хаб стирает сессию и её историю, панель — картинки и вложения."""
+    try:
+        result = await hub.delete_session(session_id)
+    except HubError as exc:
+        raise hub_error(exc) from exc
+    removed = remove_session_files(session_id)
+    return {"ok": True, "sessionId": session_id, "deleted": result, "removed": removed}
 
 
 @app.get("/api/sessions/{session_id}/messages", dependencies=[Depends(require_auth)])

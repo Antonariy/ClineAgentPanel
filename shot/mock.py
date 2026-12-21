@@ -190,6 +190,38 @@ window.addEventListener('load', () => {
 """
 
 
+DELTEST_SCRIPT = """
+<script>
+window.addEventListener('load', () => {
+  const log = [];
+  window.confirm = (msg) => { log.push(String(msg)); return true; };
+  const report = (extra) => {
+    const out = document.createElement('pre');
+    out.id = 'del-report';
+    out.hidden = true;
+    out.textContent = 'DEL=' + JSON.stringify(extra);
+    document.body.appendChild(out);
+    fetch('/report', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(extra) })
+      .catch(() => {});
+  };
+  setTimeout(() => {
+    const before = document.querySelectorAll('#sessions .session').length;
+    const btn = document.querySelector('#sessions .session .del');
+    if (!btn) { report({ error: 'no-button', before }); return; }
+    btn.click();
+    setTimeout(() => {
+      const after = document.querySelectorAll('#sessions .session').length;
+      const title = document.getElementById('chat-title').textContent;
+      report({ before, after, confirms: log.length, confirmText: log[0] || null, chatTitle: title });
+    }, 900);
+  }, 1200);
+});
+</script>
+"""
+
+LAST_REPORT: dict = {}
+
+
 class Handler(BaseHTTPRequestHandler):
     def _json(self, payload: object, status: int = 200) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -269,12 +301,17 @@ setTimeout(() => {{
                 html = html.replace("</body>", LIVE_SCRIPT + "</body>")
             if "long=1" in self.path:
                 html = html.replace("</body>", LONG_SCRIPT + "</body>")
+            if "deltest=1" in self.path:
+                html = html.replace("</body>", DELTEST_SCRIPT + "</body>")
             body = html.encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+            return
+        if path == "/report":
+            self._json(LAST_REPORT)
             return
         if path == "/api/status":
             offline = "offline=1" in self.path
@@ -309,9 +346,27 @@ setTimeout(() => {{
 
     def do_POST(self) -> None:  # noqa: N802
         length = int(self.headers.get("Content-Length") or 0)
-        if length:
-            self.rfile.read(length)
+        body = self.rfile.read(length) if length else b""
+        path = urlparse(self.path).path
+        if path == "/report":
+            try:
+                LAST_REPORT.clear()
+                LAST_REPORT.update(json.loads(body.decode("utf-8")))
+            except Exception:  # noqa: BLE001 - отчёт теста не должен ронять мок
+                pass
+            self._json({"ok": True})
+            return
         self._json({"ok": True})
+
+    def do_DELETE(self) -> None:  # noqa: N802
+        path = urlparse(self.path).path
+        parts = [part for part in path.split("/") if part]
+        if len(parts) == 3 and parts[:2] == ["api", "sessions"]:
+            target = parts[2]
+            SESSIONS[:] = [item for item in SESSIONS if item.get("sessionId") != target]
+            self._json({"ok": True, "sessionId": target, "deleted": {"deleted": True}})
+            return
+        self._json({"detail": "not found"}, 404)
 
     def log_message(self, *args: object) -> None:
         pass
