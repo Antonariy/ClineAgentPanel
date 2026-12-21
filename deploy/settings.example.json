@@ -1,0 +1,14 @@
+{
+  "domain": "cline.panel.url",
+  "vpsHost": "203.0.113.10",
+  "panelPort": 8080,
+  "tunnelHost": "vds-tunnel",
+  "tunnelUser": "tunnel",
+  "tunnelListenHost": "172.17.0.1",
+  "tunnelListenPort": 18080,
+  "adminHost": "vds",
+  "adminUser": "root",
+  "caddyDir": "/opt/caddy-agent",
+  "caddyService": "caddy",
+  "basicAuthUser": "panel"
+}

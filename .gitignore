@@ -1,0 +1,22 @@
+# локальное окружение и артефакты запуска
+.vs/
+.venv/
+__pycache__/
+*.pyc
+logs/
+media/
+shot/*.png
+shot/*.log
+tests/hist.json
+
+# секреты: токен панели, ключ туннеля, пароль basic auth
+config.json
+deploy/ssh/id_agent
+deploy/ssh/id_agent.pub
+deploy/secrets/
+
+# личные данные и собранные из шаблонов конфиги (в git — только *.tpl)
+deploy/settings.json
+deploy/ssh/config
+deploy/ssh/known_hosts*
+deploy/caddy/agent-block.txt

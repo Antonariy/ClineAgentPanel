@@ -1,0 +1,1806 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cline Agent Panel</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f6f7f9; --panel: #fff; --ink: #1c1f24; --muted: #667085;
+    --line: #e4e7ec; --accent: #2563eb; --ok: #15803d; --warn: #b45309; --bad: #b42318;
+    --bubble: #f1f5f9; --code: #0f172a; --code-ink: #e2e8f0;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1115; --panel: #171a21; --ink: #e6e8ee; --muted: #98a2b3;
+      --line: #262b36; --accent: #60a5fa; --ok: #4ade80; --warn: #fbbf24; --bad: #f87171;
+      --bubble: #1f242e; --code: #0b0e13; --code-ink: #cbd5e1;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; height: 100vh; display: flex; flex-direction: column;
+    font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg); color: var(--ink);
+  }
+  header {
+    display: flex; align-items: center; gap: 12px; padding: 10px 16px;
+    background: var(--panel); border-bottom: 1px solid var(--line); flex: 0 0 auto;
+  }
+  header h1 { font-size: 15px; margin: 0; font-weight: 600; }
+  .badge { padding: 2px 8px; border-radius: 999px; font-size: 12px; border: 1px solid var(--line); color: var(--muted); }
+  .badge.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, var(--line)); }
+  .badge.bad { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 40%, var(--line)); }
+  .spacer { flex: 1; }
+  main { flex: 1; display: flex; min-height: 0; }
+  aside {
+    width: 300px; flex: 0 0 300px; border-right: 1px solid var(--line);
+    background: var(--panel); display: flex; flex-direction: column; min-height: 0;
+  }
+  .aside-head { padding: 10px 12px; border-bottom: 1px solid var(--line); display: flex; gap: 8px; align-items: center; }
+  .aside-head strong { font-size: 13px; }
+  .sessions { overflow-y: auto; flex: 1; }
+  .session {
+    padding: 9px 12px; border-bottom: 1px solid var(--line); cursor: pointer; display: grid; gap: 2px;
+  }
+  .session:hover { background: var(--bubble); }
+  .session.active { background: color-mix(in srgb, var(--accent) 14%, transparent); box-shadow: inset 3px 0 0 var(--accent); }
+  .session .path { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .session .title-row { display: flex; gap: 5px; align-items: baseline; }
+  .session .title {
+    font-size: 13px; font-weight: 500; line-height: 1.35;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+    overflow: hidden; word-break: break-word;
+  }
+  .session .pin { color: var(--warn); font-size: 11px; }
+  .session.pinned .title { color: var(--accent); }
+  .session .meta { font-size: 11px; color: var(--muted); display: flex; gap: 8px; }
+  .new-session { border-top: 1px solid var(--line); padding: 10px 12px; display: grid; gap: 6px; }
+  select.picker {
+    font-size: 12px; padding: 5px 8px; max-width: 190px;
+    text-overflow: ellipsis;
+  }
+  .new-session .row select.picker { max-width: none; flex: 1 1 0; min-width: 0; }
+  @media (max-width: 820px) {
+    #session-provider, #session-model { max-width: 108px; }
+  }
+  section.chat { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .chat-head { padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--panel); display: flex; gap: 10px; align-items: center; }
+  .chat-head .id { font: 12px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--muted); }
+  .feed { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+  .msg { display: grid; gap: 6px; min-width: 0; }
+  .msg.user { align-self: flex-end; }
+  .who { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  .bubble { background: var(--bubble); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; white-space: pre-wrap; word-break: break-word; }
+  .bubble.plain { white-space: pre-wrap; }
+  /* markdown внутри пузыря и live-блока */
+  .md { white-space: normal; }
+  .md > :first-child { margin-top: 0; }
+  .md > :last-child { margin-bottom: 0; }
+  .md p { margin: 0 0 8px; }
+  .md h1, .md h2, .md h3, .md h4, .md h5, .md h6 { margin: 12px 0 6px; line-height: 1.3; }
+  .md h1 { font-size: 17px; }
+  .md h2 { font-size: 16px; }
+  .md h3 { font-size: 15px; }
+  .md h4, .md h5, .md h6 { font-size: 14px; }
+  .md ul, .md ol { margin: 0 0 8px; padding-left: 22px; }
+  .md li { margin: 2px 0; }
+  .md li > ul, .md li > ol { margin: 2px 0; }
+  .md blockquote { margin: 8px 0; padding: 2px 10px; border-left: 3px solid var(--line); color: var(--muted); }
+  .md hr { border: 0; border-top: 1px solid var(--line); margin: 10px 0; }
+  .md code {
+    font: 12px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace;
+    background: color-mix(in srgb, var(--ink) 9%, transparent);
+    padding: 1px 5px; border-radius: 5px; word-break: break-word;
+  }
+  .md pre { margin: 8px 0; white-space: pre; overflow-x: auto; }
+  .md pre code { background: none; padding: 0; font-size: 12px; }
+  .md a { color: var(--accent); }
+  .md table { border-collapse: collapse; margin: 8px 0; font-size: 13px; display: block; overflow-x: auto; }
+  .md th, .md td { border: 1px solid var(--line); padding: 5px 8px; text-align: left; vertical-align: top; }
+  .md th { background: color-mix(in srgb, var(--ink) 6%, transparent); font-weight: 600; }
+  .md img { max-width: 100%; }
+  .md img, .feed-image {
+    display: block; max-width: 100%; height: auto;
+    border-radius: 8px; border: 1px solid var(--line); cursor: zoom-in;
+  }
+  .img-bubble { padding: 6px; }
+  .msg.user .bubble { background: color-mix(in srgb, var(--accent) 12%, var(--panel)); }
+  details { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; background: var(--panel); }
+  details > summary { cursor: pointer; font-size: 12px; color: var(--muted); }
+  pre { margin: 8px 0 0; padding: 10px; border-radius: 8px; background: var(--code); color: var(--code-ink); overflow-x: auto; max-width: 100%; font: 12px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace; }
+  /* размышления: переносим длинные строки, а не уезжаем в горизонтальный скролл */
+  pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; overflow-x: hidden; }
+  details { max-width: 100%; }
+  .composer { border-top: 1px solid var(--line); background: var(--panel); padding: 10px 16px; display: grid; gap: 8px; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  textarea {
+    width: 100%; min-height: 62px; max-height: 40vh; resize: vertical; padding: 10px;
+    border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink);
+    font: inherit;
+  }
+  button, select, input {
+    font: inherit; padding: 7px 12px; border-radius: 8px; border: 1px solid var(--line);
+    background: var(--panel); color: var(--ink); cursor: pointer;
+  }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  button.danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); }
+  button:disabled { opacity: .55; cursor: not-allowed; }
+  input[type=text], input[type=password] { cursor: text; width: 100%; }
+  .approval { border: 1px solid color-mix(in srgb, var(--warn) 55%, var(--line)); border-radius: 10px; padding: 10px 12px; background: color-mix(in srgb, var(--warn) 8%, var(--panel)); display: grid; gap: 8px; }
+  .approval .title { font-weight: 600; font-size: 13px; color: var(--warn); }
+  /* живой ход использует те же стили, что и история: details + pre + .bubble */
+  /* журнал хода: работа агента до финального отчёта, свёрнут по умолчанию */
+  .msg > * { min-width: 0; }
+  .turn-log { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); max-width: 100%; min-width: 0; }
+  .turn-log > summary {
+    display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap;
+    padding: 6px 10px; cursor: pointer; font-size: 12px; color: var(--muted);
+  }
+  .turn-log .turn-meta { font-size: 11px; color: var(--muted); opacity: .85; }
+  .turn-log .turn-body {
+    display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px;
+    padding: 4px 10px 10px; border-top: 1px solid var(--line); min-width: 0;
+  }
+  .turn-body > *, details > *, .bubble { min-width: 0; }
+  .hidden { display: none !important; }
+  .overlay { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: grid; place-items: center; z-index: 50; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 20px; width: min(420px, 92vw); display: grid; gap: 12px; }
+  .card h2 { margin: 0; font-size: 16px; }
+  .card p { margin: 0; color: var(--muted); font-size: 13px; }
+  .err { color: var(--bad); font-size: 13px; }
+
+  /* --- мобильные элементы по умолчанию скрыты (десктоп не меняется) ------ */
+  .top-mobile, .scrim, .composer-tools, .composer-mobile, .drawer-new, .attach-list { display: none; }
+  .attach-list:empty { display: none !important; }
+
+  @media (max-width: 820px) {
+    /* страница не должна прокручиваться: скроллится только лента сообщений */
+    html, body { height: 100dvh; width: 100%; max-width: 100vw; overflow: hidden; }
+    main { min-height: 0; overflow: hidden; }
+    .chat { min-height: 0; }
+    /* ничего не должно расширять документ за пределы экрана */
+    .top-mobile, .tm-bar, .tm-brand, .tm-right, .tm-session, .tm-meta,
+    main, aside, .chat, .feed, .composer, .msg, .bubble { max-width: 100%; }
+
+    /* верхняя панель десктопа на мобиле не нужна */
+    header.top-desktop { display: none; }
+
+    .top-mobile {
+      display: flex; flex-direction: column; flex: 0 0 auto;
+      align-items: stretch;              /* иначе дети сжимаются и центрируются */
+      background: var(--panel); border-bottom: 1px solid var(--line);
+      padding-top: env(safe-area-inset-top);
+      max-width: 100vw;
+    }
+    /* строка 1: ☰ Cline Agent Panel ● | ⟳ ⏻ */
+    .tm-bar {
+      display: grid; grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center; gap: 6px;
+      padding: 4px 6px; min-width: 0; min-height: 40px;
+    }
+    .tm-left {
+      display: flex; align-items: center; gap: 5px;
+      min-width: 0; justify-self: start;
+      /* без overflow: hidden — иначе срезается кольцо у кружка состояния */
+      overflow: visible;
+    }
+    .tm-brand-name {
+      font-size: 13px; font-weight: 600; white-space: nowrap;
+      overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto;
+    }
+    .tm-right {
+      display: flex; align-items: center; gap: 2px;
+      justify-self: end; min-width: 0;
+    }
+
+    /* строка 2: заголовок сессии + компактный стоп */
+    .tm-session {
+      display: flex; align-items: center; gap: 4px;
+      padding: 0 6px 1px; min-width: 0;
+    }
+    .tm-title {
+      flex: 1 1 0; min-width: 0;
+      font-size: 13px; font-weight: 600; line-height: 1.2;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    /* строка 3-4: свойства сессии, две строки мелким шрифтом, ближе к заголовку */
+    .tm-meta {
+      padding: 0 8px 4px; min-width: 0;
+      font-size: 11px; line-height: 1.25; color: var(--muted);
+    }
+    .tm-meta-line {
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .tm-meta-line:empty { display: none; }
+
+    .icon-btn {
+      padding: 4px 5px; min-width: 32px; min-height: 32px;
+      display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto;
+    }
+    .icon-btn.sm { min-width: 28px; min-height: 28px; padding: 3px 4px; }
+    .icon-btn svg {
+      width: 19px; height: 19px; display: block;
+      fill: none; stroke: currentColor; stroke-width: 2;
+      stroke-linecap: round; stroke-linejoin: round;
+    }
+    .icon-btn.sm svg { width: 15px; height: 15px; }
+    .icon-btn.danger svg { fill: currentColor; stroke: none; }
+    .status-dot {
+      width: 9px; height: 9px; border-radius: 50%; background: var(--muted);
+      flex: 0 0 auto;
+    }
+    .status-dot.ok { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 22%, transparent); }
+    .status-dot.bad { background: var(--bad); box-shadow: 0 0 0 3px color-mix(in srgb, var(--bad) 22%, transparent); }
+
+    /* список сессий превращается в выдвижной дровер */
+    aside {
+      position: fixed; top: 0; bottom: 0; left: 0; z-index: 40;
+      width: min(86vw, 340px); max-width: 340px;
+      transform: translateX(-102%); transition: transform .22s ease;
+      border-right: 1px solid var(--line); border-bottom: 0;
+      padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom);
+      overflow-y: auto; overscroll-behavior: contain;
+    }
+    aside.open { transform: none; box-shadow: 0 12px 40px rgba(0, 0, 0, .38); }
+    .scrim {
+      display: block; position: fixed; inset: 0; z-index: 39;
+      background: rgba(0, 0, 0, .45); opacity: 0; pointer-events: none;
+      transition: opacity .22s ease;
+    }
+    .scrim.show { opacity: 1; pointer-events: auto; }
+
+    .drawer-new { display: block; margin: 8px 12px 0; text-align: left; font-weight: 600; }
+    aside .aside-head { order: 0; }
+    aside .drawer-new { order: 1; }
+    aside .new-session { order: 2; border-top: 0; border-bottom: 1px solid var(--line); }
+    aside .sessions { order: 3; overflow-y: visible; flex: 0 0 auto; }
+    aside .new-session.collapsed { display: none; }
+
+    /* шапка чата на мобиле не нужна: заголовок и стоп — в верхней панели */
+    .chat-head { display: none; }
+    .chat, .feed, .msg, .bubble { min-width: 0; max-width: 100%; }
+    .chat { overflow-x: hidden; }
+    .feed { padding: 12px; gap: 10px; overflow-x: hidden; }
+    .msg { max-width: 100%; min-width: 0; }
+    .msg > details, .msg > .bubble { min-width: 0; max-width: 100%; }
+    .msg.user { max-width: 100%; }
+    .md pre, .md table, .bubble pre { max-width: 100%; }
+    /* причина «отзума» страницы: широкие блоки в ленте (JSON инструментов,
+       длинные пути, блоки кода) расширяли документ */
+    .feed, .feed * { max-width: 100%; }
+    pre, details, .md, .md > *, .bubble { min-width: 0; max-width: 100%; }
+    pre, details { overflow-x: auto; }
+    .bubble, .md p, .md li, .md td, .md code { overflow-wrap: anywhere; }
+    .composer-mobile { min-width: 0; }
+    #m-send { flex: 0 0 auto; }
+
+    /* композер как в Cline */
+    .composer { padding: 8px 10px calc(8px + env(safe-area-inset-bottom)); gap: 6px; }
+    .composer-tools {
+      display: flex; align-items: center; gap: 4px;
+      overflow-x: auto; scrollbar-width: none;
+    }
+    .composer-tools::-webkit-scrollbar { display: none; }
+    select.bare {
+      border: 0; background: transparent; padding: 4px 2px;
+      font-size: 12px; max-width: 42vw; min-width: 0; flex: 0 1 auto;
+      text-overflow: ellipsis;
+    }
+    .ct-sep { width: 1px; height: 18px; background: var(--line); flex: 0 0 auto; margin: 0 2px; }
+    .composer-desktop { display: none; }
+    .composer-mobile { display: flex; align-items: center; gap: 8px; }
+    .segmented {
+      display: inline-flex; border: 1px solid var(--line);
+      border-radius: 999px; overflow: hidden; flex: 0 0 auto;
+    }
+    .segmented button {
+      border: 0; border-radius: 0; padding: 5px 13px;
+      font-size: 12px; background: transparent; color: var(--muted);
+    }
+    .segmented button.on { background: var(--accent); color: #fff; font-weight: 600; }
+    textarea { min-height: 52px; font-size: 16px; } /* 16px — без зума в iOS */
+    .attach-list { display: flex; gap: 6px; flex-wrap: wrap; }
+    .attach-chip {
+      display: inline-flex; align-items: center; gap: 6px;
+      border: 1px solid var(--line); border-radius: 999px;
+      padding: 3px 8px; font-size: 11px; color: var(--muted);
+      background: var(--bg); max-width: 60vw;
+    }
+    .attach-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .attach-chip button { border: 0; background: none; padding: 0 2px; font-size: 13px; color: var(--muted); }
+  }
+
+</style>
+</head>
+<body>
+<div id="login" class="overlay hidden">
+  <form class="card" id="login-form">
+    <h2>Вход в панель</h2>
+    <p>Токен панели лежит в <code>config.json</code> в корне проекта (поле <code>token</code>).</p>
+    <input type="password" id="token" placeholder="токен панели" autocomplete="current-password" required>
+    <div class="err hidden" id="login-err"></div>
+    <button class="primary" type="submit">Войти</button>
+  </form>
+</div>
+
+<header class="top-mobile">
+  <div class="tm-bar">
+    <div class="tm-left">
+      <button class="icon-btn" id="m-menu" title="Список сессий" aria-label="Список сессий">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+      </button>
+      <span class="tm-brand-name">Cline Agent Panel</span>
+      <span class="status-dot" id="m-dot" title="состояние hub"></span>
+    </div>
+    <div class="tm-right">
+      <button class="icon-btn" id="m-refresh" title="Обновить" aria-label="Обновить">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"/></svg>
+      </button>
+      <button class="icon-btn" id="m-logout" title="Выйти" aria-label="Выйти">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v9M6.4 6.4a8 8 0 1 0 11.2 0"/></svg>
+      </button>
+    </div>
+  </div>
+  <div class="tm-session">
+    <div class="tm-title" id="m-title">Сессия не выбрана</div>
+    <button class="icon-btn sm danger" id="m-abort" title="Остановить" aria-label="Остановить" disabled>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>
+    </button>
+  </div>
+  <div class="tm-meta">
+    <div class="tm-meta-line" id="m-meta-1"></div>
+    <div class="tm-meta-line" id="m-meta-2"></div>
+  </div>
+</header>
+
+<header class="top-desktop">
+  <h1>Cline Agent Panel</h1>
+  <span class="badge" id="hub-badge">hub: ?</span>
+  <span class="badge" id="hub-id"></span>
+  <span class="spacer"></span>
+  <button id="refresh">Обновить</button>
+  <button id="logout">Выйти</button>
+</header>
+
+<div class="scrim" id="scrim"></div>
+
+<main>
+  <aside id="drawer">
+    <div class="aside-head"><strong>Сессии</strong><span class="spacer"></span><span class="badge" id="session-count">0</span></div>
+    <button class="drawer-new" id="drawer-new" type="button">＋ Новая сессия</button>
+    <div class="sessions" id="sessions"></div>
+    <form class="new-session collapsed" id="new-session">
+      <input type="text" id="new-cwd" placeholder="C:\путь\к\проекту" required>
+      <div class="row">
+        <select id="new-provider" class="picker" title="Провайдер"></select>
+        <select id="new-model" class="picker" title="Модель"></select>
+      </div>
+      <button type="submit">Новая сессия</button>
+    </form>
+  </aside>
+
+  <section class="chat">
+    <div class="chat-head">
+      <strong id="chat-title">Сессия не выбрана</strong>
+      <span class="id" id="chat-id"></span>
+      <span class="spacer"></span>
+      <select id="session-provider" class="picker" title="Провайдер текущей сессии" disabled></select>
+      <select id="session-model" class="picker" title="Модель текущей сессии" disabled></select>
+      <button id="abort" class="danger" disabled>Стоп</button>
+    </div>
+    <div class="feed" id="feed">
+      <p style="color: var(--muted)">Выберите сессию слева или создайте новую.</p>
+    </div>
+    <div class="composer">
+      <div class="composer-tools">
+        <button class="icon-btn" id="m-attach" type="button" title="Прикрепить файл" aria-label="Прикрепить файл">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5 12.5 20a5 5 0 0 1-7-7l8.5-8.5a3.5 3.5 0 0 1 5 5L10.5 18a2 2 0 0 1-3-3l8-8"/></svg>
+        </button>
+        <span class="ct-sep"></span>
+        <select id="m-provider" class="bare" title="Провайдер" disabled></select>
+        <select id="m-model" class="bare" title="Модель" disabled></select>
+        <span class="ct-sep"></span>
+        <select id="m-effort" class="bare" title="Глубина размышлений">
+          <option value="none">Без размышлений</option>
+          <option value="low">Low</option>
+          <option value="medium" selected>Medium</option>
+          <option value="high">High</option>
+        </select>
+      </div>
+      <div class="attach-list" id="attach-list"></div>
+      <textarea id="prompt" placeholder="Задача для агента… (Ctrl+Enter — отправить)"></textarea>
+      <div class="row composer-desktop">
+        <select id="mode">
+          <option value="act">act — с изменениями</option>
+          <option value="plan">plan — только план</option>
+        </select>
+        <button class="primary" id="send" disabled>Отправить</button>
+        <span class="spacer"></span>
+        <span class="badge" id="run-state"></span>
+      </div>
+      <div class="composer-mobile">
+        <div class="segmented" id="m-mode">
+          <button type="button" data-mode="act" class="on">act</button>
+          <button type="button" data-mode="plan">plan</button>
+        </div>
+        <span class="spacer"></span>
+        <button class="primary" id="m-send" disabled>Отправить</button>
+      </div>
+    </div>
+    <input type="file" id="attach-input" multiple hidden>
+  </section>
+</main>
+
+<script>
+const $ = (sel) => document.querySelector(sel);
+const el = (tag, cls, text) => {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text != null) node.textContent = text;
+  return node;
+};
+
+const state = { sessions: [], current: null, ws: null, live: null, running: false, approvals: new Set(), providers: [], attachments: [], effort: 'medium', stick: true };
+
+let pollTimer = null;
+function startPolling() {
+  if (!pollTimer) pollTimer = setInterval(refreshStatus, 15000);
+}
+function stopPolling() {
+  if (pollTimer) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
+}
+
+function showLogin(show) {
+  $('#login').classList.toggle('hidden', !show);
+}
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    credentials: 'same-origin',
+    ...opts,
+    headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+  });
+  if (res.status === 401) {
+    stopPolling();
+    showLogin(true);
+    const error = new Error('unauthorized');
+    error.code = 'unauthorized';
+    throw error;
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const detail = data.detail;
+    const message = typeof detail === 'string' ? detail : (detail && detail.message) || `HTTP ${res.status}`;
+    throw new Error(message);
+  }
+  return data;
+}
+
+const fmtTime = (ts) => (ts ? new Date(ts).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '');
+const baseName = (p) => {
+  const parts = String(p || '').split(/[\\/]/).filter(Boolean);
+  return parts.length ? parts[parts.length - 1] : '—';
+};
+const shortId = (id) => String(id || '').replace(/^session_/, '').slice(0, 14);
+
+function setRunState(text, kind) {
+  const badge = $('#run-state');
+  badge.textContent = text || '';
+  badge.className = 'badge' + (kind ? ' ' + kind : '');
+}
+
+async function refreshStatus() {
+  try {
+    const data = await api('/api/status');
+    const hub = data.hub || {};
+    const badge = $('#hub-badge');
+    badge.textContent = hub.connected ? 'hub: online' : 'hub: offline';
+    badge.className = 'badge ' + (hub.connected ? 'ok' : 'bad');
+    $('#hub-id').textContent = hub.hubId ? `${hub.hubId} · core ${hub.coreVersion || '?'}` : '';
+
+    // мобильная панель: кружок состояния
+    const dot = $('#m-dot');
+    dot.className = 'status-dot ' + (hub.connected ? 'ok' : 'bad');
+    dot.title = hub.connected ? `hub онлайн${hub.hubId ? ' · ' + hub.hubId : ''}` : 'hub офлайн';
+
+    showLogin(false);
+    return hub;
+  } catch (err) {
+    const dot = $('#m-dot');
+    if (dot) dot.className = 'status-dot bad';
+    return null;
+  }
+}
+
+function markActive() {
+  const currentId = state.current && state.current.sessionId;
+  document.querySelectorAll('.session').forEach((node) => {
+    node.classList.toggle('active', node.dataset.id === currentId);
+  });
+}
+
+function providerById(id) {
+  return state.providers.find((p) => p.id === id) || null;
+}
+
+function fillProviderSelect(select, selected) {
+  select.textContent = '';
+  for (const provider of state.providers) {
+    const option = el('option', null, provider.name || provider.id);
+    option.value = provider.id;
+    select.appendChild(option);
+  }
+  if (selected && providerById(selected)) select.value = selected;
+}
+
+function fillModelSelect(select, providerId, selected) {
+  select.textContent = '';
+  const provider = providerById(providerId);
+  if (!provider) {
+    select.disabled = true;
+    return;
+  }
+  for (const model of provider.models) {
+    const option = el('option', null, model.name || model.id);
+    option.value = model.id;
+    select.appendChild(option);
+  }
+  select.disabled = false;
+  if (selected && provider.models.some((m) => m.id === selected)) {
+    select.value = selected;
+  } else if (provider.defaultModelId && provider.models.some((m) => m.id === provider.defaultModelId)) {
+    select.value = provider.defaultModelId;
+  } else if (provider.models.length) {
+    select.value = provider.models[0].id;   // ничего не выбрано — берём первую модель
+  }
+}
+
+async function loadProviders() {
+  try {
+    const data = await api('/api/providers');
+    state.providers = data.providers || [];
+  } catch (err) {
+    if (err.code !== 'unauthorized') setRunState('не удалось получить список моделей', 'bad');
+    return;
+  }
+  fillProviderSelect($('#new-provider'), state.current && state.current.provider);
+  syncNewModelSelect();
+  fillProviderSelect($('#session-provider'), state.current && state.current.provider);
+  if (state.current) {
+    fillModelSelect($('#session-model'), $('#session-provider').value, state.current.model);
+    fillProviderSelect($('#m-provider'), state.current.provider);
+    $('#m-provider').disabled = false;
+    fillModelSelect($('#m-model'), $('#m-provider').value, state.current.model);
+  }
+}
+
+function syncNewModelSelect() {
+  const providerId = $('#new-provider').value;
+  const provider = providerById(providerId);
+  fillModelSelect($('#new-model'), providerId, provider && provider.defaultModelId);
+}
+
+function setSessionPickers(session) {
+  const provider = $('#session-provider');
+  const model = $('#session-model');
+  const mProvider = $('#m-provider');
+  const mModel = $('#m-model');
+  if (!session || !state.providers.length) {
+    provider.disabled = true;
+    model.disabled = true;
+    mProvider.disabled = true;
+    mModel.disabled = true;
+    return;
+  }
+  fillProviderSelect(provider, session.provider);
+  provider.disabled = false;
+  fillModelSelect(model, provider.value, session.model);
+
+  // те же значения в мобильном композере
+  fillProviderSelect(mProvider, session.provider);
+  mProvider.disabled = false;
+  fillModelSelect(mModel, mProvider.value, session.model);
+}
+
+// свойства сессии под заголовком: 1-я строка — статус и модель, 2-я — дата и путь
+function setSessionMeta(session) {
+  const line1 = $('#m-meta-1');
+  const line2 = $('#m-meta-2');
+  if (!line1 || !line2) return;
+  if (!session) {
+    line1.textContent = '';
+    line2.textContent = '';
+    return;
+  }
+  line1.textContent = [session.status, session.model].filter(Boolean).join(' · ');
+  line2.textContent = [fmtTime(session.updatedAt), session.cwd].filter(Boolean).join(' · ');
+  const title = `${session.title || ''}\n${session.cwd || ''}\n${session.sessionId}`;
+  line1.title = title;
+  line2.title = title;
+}
+
+async function applyModel(provider, model) {
+  if (!state.current || !provider || !model) return;
+  try {
+    await api(`/api/sessions/${encodeURIComponent(state.current.sessionId)}/model`, {
+      method: 'POST',
+      body: JSON.stringify({ provider, model }),
+    });
+    state.current.provider = provider;
+    state.current.model = model;
+    const entry = state.sessions.find((item) => item.sessionId === state.current.sessionId);
+    if (entry) {
+      entry.provider = provider;
+      entry.model = model;
+    }
+    setSessionMeta(state.current);
+    setRunState(`модель: ${model}`, 'ok');
+    await loadSessions();
+  } catch (err) {
+    if (err.code !== 'unauthorized') setRunState('ошибка смены модели: ' + err.message, 'bad');
+  }
+}
+
+function applySessionModel() {
+  return applyModel($('#session-provider').value, $('#session-model').value);
+}
+
+function applyMobileModel() {
+  return applyModel($('#m-provider').value, $('#m-model').value);
+}
+
+async function applyEffort(effort) {
+  if (!state.current) return;
+  state.effort = effort;
+  try {
+    await api(`/api/sessions/${encodeURIComponent(state.current.sessionId)}/reasoning`, {
+      method: 'POST',
+      body: JSON.stringify({ effort }),
+    });
+    setRunState(`размышления: ${effort}`, 'ok');
+  } catch (err) {
+    if (err.code !== 'unauthorized') setRunState('ошибка: ' + err.message, 'bad');
+  }
+}
+
+function setSendEnabled(enabled) {
+  $('#send').disabled = !enabled;
+  $('#m-send').disabled = !enabled;
+}
+
+function setAbortEnabled(enabled) {
+  $('#abort').disabled = !enabled;
+  $('#m-abort').disabled = !enabled;
+}
+
+// --- мобильный дровер со списком сессий ---------------------------------
+function openDrawer() {
+  $('#drawer').classList.add('open');
+  $('#scrim').classList.add('show');
+}
+
+function closeDrawer() {
+  $('#drawer').classList.remove('open');
+  $('#scrim').classList.remove('show');
+}
+
+function toggleDrawer() {
+  if ($('#drawer').classList.contains('open')) closeDrawer();
+  else openDrawer();
+}
+
+// --- вложения (как в Cline: скрепка в композере) ------------------------
+const MAX_ATTACH_BYTES = 256 * 1024;
+const MAX_ATTACH_FILES = 5;
+
+function renderAttachments() {
+  const box = $('#attach-list');
+  box.textContent = '';
+  state.attachments.forEach((item, index) => {
+    const chip = el('span', 'attach-chip');
+    chip.appendChild(el('span', null, item.name));
+    const remove = el('button', null, '✕');
+    remove.type = 'button';
+    remove.title = 'Убрать';
+    remove.addEventListener('click', () => {
+      state.attachments.splice(index, 1);
+      renderAttachments();
+    });
+    chip.appendChild(remove);
+    box.appendChild(chip);
+  });
+}
+
+async function addAttachments(fileList) {
+  for (const file of Array.from(fileList || [])) {
+    if (state.attachments.length >= MAX_ATTACH_FILES) {
+      setRunState(`не больше ${MAX_ATTACH_FILES} файлов`, 'bad');
+      break;
+    }
+    if (file.size > MAX_ATTACH_BYTES) {
+      setRunState(`файл больше ${Math.round(MAX_ATTACH_BYTES / 1024)} КБ: ${file.name}`, 'bad');
+      continue;
+    }
+    let content;
+    try {
+      content = await file.text();
+    } catch (err) {
+      setRunState('не удалось прочитать ' + file.name, 'bad');
+      continue;
+    }
+    if (content.indexOf('\u0000') !== -1) {
+      setRunState('двоичный файл не поддерживается: ' + file.name, 'bad');
+      continue;
+    }
+    state.attachments.push({ name: file.name, content });
+  }
+  renderAttachments();
+}
+
+// --- переключатель act/plan --------------------------------------------
+function setMode(mode) {
+  $('#mode').value = mode === 'plan' ? 'plan' : 'act';
+  document.querySelectorAll('#m-mode button').forEach((button) => {
+    button.classList.toggle('on', button.dataset.mode === $('#mode').value);
+  });
+}
+
+async function loadSessions() {
+  let data;
+  try {
+    data = await api('/api/sessions?limit=100');
+  } catch (err) {
+    if (err.code !== 'unauthorized') setRunState('ошибка загрузки сессий', 'bad');
+    return;
+  }
+  state.sessions = data.sessions || [];
+  $('#session-count').textContent = String(state.sessions.length);
+  const box = $('#sessions');
+  box.textContent = '';
+  for (const session of state.sessions) {
+    const node = el('div', 'session');
+    node.dataset.id = session.sessionId;
+    if (session.pinned) node.classList.add('pinned');
+
+    const head = el('div', 'title-row');
+    if (session.pinned) head.appendChild(el('span', 'pin', '★'));
+    head.appendChild(el('span', 'title', session.title || 'Без названия'));
+    node.appendChild(head);
+
+    node.appendChild(el('div', 'path', session.cwd || '—'));
+
+    const meta = el('div', 'meta');
+    meta.appendChild(el('span', null, session.status || 'unknown'));
+    if (session.model) meta.appendChild(el('span', null, session.model));
+    meta.appendChild(el('span', null, fmtTime(session.updatedAt)));
+    node.appendChild(meta);
+
+    node.title = `${session.title || ''}\n${session.cwd || ''}\n${session.sessionId}`;
+    node.addEventListener('click', () => {
+      closeDrawer();
+      openSession(session);
+    });
+    box.appendChild(node);
+  }
+  markActive();
+  if (!state.current && state.sessions.length) {
+    openSession(state.sessions[0]);
+  }
+}
+
+async function openSession(session) {
+  state.current = session;
+  state.live = null;
+  state.approvals.clear();
+  state.attachments = [];
+  state.stick = true;
+  renderAttachments();
+  const title = session.title || baseName(session.cwd);
+  $('#chat-title').textContent = title;
+  $('#chat-title').title = session.title || '';
+  $('#m-title').textContent = title;
+  $('#m-title').title = session.title || '';
+  $('#chat-id').textContent = session.sessionId;
+  setSendEnabled(true);
+  setAbortEnabled(true);
+  if (!$('#new-cwd').value) $('#new-cwd').value = session.cwd || '';
+  if (session.effort) $('#m-effort').value = session.effort;
+  setRunState(session.status === 'running' ? 'running' : '', session.status === 'running' ? 'ok' : '');
+  setSessionPickers(session);
+  setSessionMeta(session);
+  markActive();
+  await loadMessages();
+  connectWs();
+}
+
+function scrollBottom(force) {
+  const feed = $('#feed');
+  if (!feed) return;
+  // не дёргаем ленту, если пользователь отмотал вверх
+  if (force || state.stick) feed.scrollTop = feed.scrollHeight;
+}
+
+// «прилипание» к низу: включается, когда пользователь у нижней кромки
+function initStickyScroll() {
+  const feed = $('#feed');
+  if (!feed || feed.dataset.sticky === '1') return;
+  feed.dataset.sticky = '1';
+  feed.addEventListener('scroll', () => {
+    state.stick = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 60;
+  });
+}
+
+// подсказка к инструменту для отладки/тестов: что именно он делает
+function toolHint(name, input) {
+  if (!input || typeof input !== 'object') return '';
+  let value = null;
+  if (Array.isArray(input.commands)) value = input.commands.join(' ; ');
+  else if (Array.isArray(input.files) && input.files.length) {
+    const first = input.files[0];
+    value = first && typeof first === 'object' ? first.path || first.file : first;
+  }
+  else if (input.path) value = input.path;
+  else if (input.url) value = input.url;
+  else if (input.query) value = input.query;
+  else if (typeof input.file === 'string') value = input.file;
+  if (!value) {
+    const key = Object.keys(input).find((k) => typeof input[k] === 'string');
+    if (key) value = input[key];
+  }
+  if (!value) return '';
+  return String(value).replace(/\s+/g, ' ').slice(0, 90);
+}
+
+const HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+
+function escapeHtml(value) {
+  return String(value == null ? '' : value).replace(/[&<>"']/g, (ch) => HTML_ESCAPES[ch]);
+}
+
+// Cline оборачивает сообщение пользователя в <user_input mode="...">…</user_input>
+function unwrapUserInput(text) {
+  return String(text == null ? '' : text)
+    .replace(/<user_input[^>]*>/gi, '')
+    .replace(/<\/user_input>/gi, '')
+    .trim();
+}
+
+function inlineMarkdown(text) {
+  const codes = [];
+  let out = escapeHtml(text).replace(/`([^`\n]+)`/g, (match, code) => {
+    codes.push(code);
+    return `\u0000${codes.length - 1}\u0000`;
+  });
+  // картинки: ![alt](url) — раньше ссылок, иначе []() съест синтаксис
+  out = out.replace(/!\[([^\]\n]*)\]\(([^)\s]+)\)/g, (match, alt, src) => {
+    const safe = safeImageSrc(src);
+    if (!safe) return match;
+    const title = alt ? ` alt="${alt}"` : ' alt=""';
+    return `<img src="${safe}"${title} loading="lazy">`;
+  });
+  out = out.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g,
+    (match, label, url) => `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`);
+  out = out.replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, '<strong>$2</strong>');
+  out = out.replace(/(^|[\s(>])([*_])(?=\S)([^*_\n]*?\S)\2/g, '$1<em>$3</em>');
+  out = out.replace(/~~(?=\S)([\s\S]*?\S)~~/g, '<del>$1</del>');
+  out = out.replace(/\u0000(\d+)\u0000/g, (match, index) => `<code>${codes[Number(index)]}</code>`);
+  return out;
+}
+
+// Разрешаем только http(s), data:image и относительные пути /сессия/файл
+function safeImageSrc(src) {
+  const value = String(src || '').trim();
+  if (/^https?:\/\//i.test(value)) return value;
+  if (/^data:image\/(png|jpe?g|gif|webp|bmp);base64,[A-Za-z0-9+/=]+$/i.test(value)) return value;
+  if (/^\/[A-Za-z0-9_.\-\/]+\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(value)) return value;
+  return '';
+}
+
+function isTableSeparator(line) {
+  return /^\s*\|?[\s:|-]*-[\s:|-]*\|?\s*$/.test(line) && line.includes('|');
+}
+
+function splitTableRow(row) {
+  return row.replace(/^\s*\|/, '').replace(/\|\s*$/, '').split('|').map((cell) => cell.trim());
+}
+
+function renderMarkdown(source) {
+  const lines = String(source == null ? '' : source).replace(/\r\n/g, '\n').split('\n');
+  const html = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+
+    const fence = line.match(/^\s*```([\w+-]*)\s*$/);
+    if (fence) {
+      const body = [];
+      i += 1;
+      while (i < lines.length && !/^\s*```\s*$/.test(lines[i])) {
+        body.push(lines[i]);
+        i += 1;
+      }
+      i += 1;
+      html.push(`<pre><code>${escapeHtml(body.join('\n'))}</code></pre>`);
+      continue;
+    }
+
+    if (!line.trim()) {
+      i += 1;
+      continue;
+    }
+
+    const heading = line.match(/^(#{1,6})\s+(.*)$/);
+    if (heading) {
+      const level = heading[1].length;
+      html.push(`<h${level}>${inlineMarkdown(heading[2])}</h${level}>`);
+      i += 1;
+      continue;
+    }
+
+    if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) {
+      html.push('<hr>');
+      i += 1;
+      continue;
+    }
+
+    if (/^\s*>\s?/.test(line)) {
+      const quoted = [];
+      while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
+        quoted.push(lines[i].replace(/^\s*>\s?/, ''));
+        i += 1;
+      }
+      html.push(`<blockquote>${renderMarkdown(quoted.join('\n'))}</blockquote>`);
+      continue;
+    }
+
+    if (line.includes('|') && i + 1 < lines.length && isTableSeparator(lines[i + 1])) {
+      const header = splitTableRow(line);
+      i += 2;
+      const rows = [];
+      while (i < lines.length && lines[i].includes('|') && lines[i].trim()) {
+        rows.push(splitTableRow(lines[i]));
+        i += 1;
+      }
+      const head = header.map((cell) => `<th>${inlineMarkdown(cell)}</th>`).join('');
+      const body = rows
+        .map((row) => `<tr>${row.map((cell) => `<td>${inlineMarkdown(cell)}</td>`).join('')}</tr>`)
+        .join('');
+      html.push(`<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`);
+      continue;
+    }
+
+    const bullet = line.match(/^\s*[-*+]\s+(.*)$/);
+    const numbered = line.match(/^\s*\d+[.)]\s+(.*)$/);
+    if (bullet || numbered) {
+      const ordered = Boolean(numbered);
+      const pattern = ordered ? /^\s*\d+[.)]\s+(.*)$/ : /^\s*[-*+]\s+(.*)$/;
+      const items = [];
+      while (i < lines.length) {
+        const match = lines[i].match(pattern);
+        if (!match) break;
+        items.push(match[1]);
+        i += 1;
+      }
+      const tag = ordered ? 'ol' : 'ul';
+      html.push(`<${tag}>${items.map((item) => `<li>${inlineMarkdown(item)}</li>`).join('')}</${tag}>`);
+      continue;
+    }
+
+    const paragraph = [];
+    while (i < lines.length && lines[i].trim()
+      && !/^\s*(```|#{1,6}\s|[-*+]\s|\d+[.)]\s|>)/.test(lines[i])) {
+      paragraph.push(lines[i]);
+      i += 1;
+    }
+    html.push(`<p>${inlineMarkdown(paragraph.join('\n')).replace(/\n/g, '<br>')}</p>`);
+  }
+  return html.join('');
+}
+
+function pre(text, wrap) {
+  const node = el('pre', wrap ? 'wrap' : null);
+  node.textContent = text;
+  return node;
+}
+
+function detailsBlock(summary, body, wrap) {
+  const node = el('details');
+  node.appendChild(el('summary', null, summary));
+  if (body) node.appendChild(typeof body === 'string' ? pre(body, wrap) : body);
+  return node;
+}
+
+function toolResultText(block) {
+  const raw = block.content;
+  if (typeof raw === 'string') return raw;
+  if (Array.isArray(raw)) {
+    return raw
+      .map((item) => {
+        if (item && typeof item === 'object') {
+          if (typeof item.result === 'string') return item.result;
+          if (typeof item.content === 'string') return item.content;
+          return JSON.stringify(item, null, 2);
+        }
+        return String(item);
+      })
+      .filter(Boolean)
+      .join('\n');
+  }
+  if (raw && typeof raw === 'object') return JSON.stringify(raw, null, 2);
+  return '';
+}
+
+// вызов инструмента + его результат в одном сворачиваемом блоке
+function toolDetails(name, input, result) {
+  const node = el('details');
+  node.appendChild(el('summary', null, `инструмент: ${name || 'tool'}`));
+  if (input != null) {
+    node.appendChild(el('div', 'who', 'запрос'));
+    node.appendChild(pre(typeof input === 'string' ? input : JSON.stringify(input, null, 2)));
+  }
+  if (result) {
+    node.appendChild(el('div', 'who', result.failed ? 'ошибка' : 'результат'));
+    node.appendChild(pre(result.text || '(пусто)'));
+  } else {
+    node.appendChild(el('div', 'who', 'результата нет'));
+  }
+  return node;
+}
+
+function renderImageBlock(block) {
+  // Cline может отдать картинку как {type:'image', data, mediaType} или путём
+  const src = block.data
+    ? `data:${block.mediaType || 'image/png'};base64,${block.data}`
+    : safeImageSrc(block.url || block.path || '');
+  if (!src) return el('div', 'bubble plain', '[изображение]');
+  const wrap = el('div', 'bubble img-bubble');
+  const img = el('img', 'feed-image');
+  img.src = src;
+  img.alt = block.alt || 'изображение';
+  img.loading = 'lazy';
+  img.addEventListener('click', () => window.open(img.src, '_blank', 'noopener'));
+  wrap.appendChild(img);
+  return wrap;
+}
+
+function renderTextBlock(block, role) {
+  if (role === 'user') {
+    // сообщение пользователя показываем как есть, без обёртки <user_input>
+    return el('div', 'bubble plain', unwrapUserInput(block.text));
+  }
+  const node = el('div', 'bubble md');
+  node.innerHTML = renderMarkdown(block.text || '');
+  return node;
+}
+
+// Конец хода: 'question' — агент ждёт ответа, 'report' — финальный отчёт,
+// 'open' — ход не завершён (прерван). Возвращает индекс блока, который
+// остаётся снаружи свёрнутой области.
+function turnOutcome(blocks) {
+  const lastToolIndex = blocks.map((block) => block.type).lastIndexOf('tool_use');
+  if (lastToolIndex >= 0 && /ask|question/i.test(String(blocks[lastToolIndex].name || ''))) {
+    return { kind: 'question', index: lastToolIndex };
+  }
+  for (let i = blocks.length - 1; i >= 0; i -= 1) {
+    const block = blocks[i];
+    if (block.type === 'tool_use') break;
+    if (block.type === 'text' && String(block.text || '').trim()) return { kind: 'report', index: i };
+  }
+  return { kind: 'open', index: -1 };
+}
+
+function renderAssistantBlock(block, byId, byName, used) {
+  if (block.type === 'text') return renderTextBlock(block, 'assistant');
+  if (block.type === 'thinking') return detailsBlock('размышление', block.thinking || '', true);
+  if (block.type === 'tool_use') {
+    let result = block.id ? byId.get(block.id) : null;
+    if (!result && block.name && byName.has(block.name)) result = byName.get(block.name);
+    if (result) used.add(result);
+    return toolDetails(
+      block.name,
+      block.input,
+      result ? { text: toolResultText(result), failed: Boolean(result.is_error) } : null,
+    );
+  }
+  if (block.type === 'tool_result') {
+    if (used.has(block)) return null;
+    used.add(block);
+    return toolDetails(block.name, null, { text: toolResultText(block), failed: Boolean(block.is_error) });
+  }
+  if (block.type === 'image') return renderImageBlock(block);
+  if (block.type) return detailsBlock(`блок: ${block.type}`, JSON.stringify(block, null, 2));
+  return null;
+}
+
+// Длительность хода: «12 с», «1 мин 05 с», «2 ч 3 мин».
+function formatDuration(ms) {
+  if (typeof ms !== 'number' || !isFinite(ms) || ms < 0) return '';
+  const total = Math.round(ms / 1000);
+  if (total < 1) return '<1 с';
+  if (total < 60) return `${total} с`;
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  if (minutes < 60) return seconds ? `${minutes} мин ${String(seconds).padStart(2, '0')} с` : `${minutes} мин`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest ? `${hours} ч ${rest} мин` : `${hours} ч`;
+}
+
+function turnSummary(work, durationMs) {
+  const tools = work.filter((block) => block.type === 'tool_use').length;
+  const thoughts = work.filter((block) => block.type === 'thinking').length;
+  const parts = [];
+  if (tools) parts.push(`${tools} ${tools === 1 ? 'инструмент' : 'инструментов'}`);
+  if (thoughts) parts.push(`${thoughts} ${thoughts === 1 ? 'размышление' : 'размышлений'}`);
+  const duration = formatDuration(durationMs);
+  if (duration) parts.push(duration);
+  return parts.join(' · ');
+}
+
+function renderAssistantEntry(entry) {
+  const node = el('div', 'msg assistant');
+  node.appendChild(el('div', 'who', 'агент'));
+
+  // результаты инструментов сопоставляем вызовам по tool_use_id, иначе по имени
+  const byId = new Map();
+  const byName = new Map();
+  for (const result of entry.results) {
+    if (result.tool_use_id) byId.set(result.tool_use_id, result);
+    const name = result.name || '';
+    if (name && !byName.has(name)) byName.set(name, result);
+  }
+  const used = new Set();
+
+  const blocks = entry.blocks;
+  const outcome = turnOutcome(blocks);
+  const last = entry.messages[entry.messages.length - 1] || {};
+
+  // Сворачиваем только при достижении финального отчёта. Если ход закончился
+  // вопросом к пользователю (ask_question) или не завершён — оставляем раскрытым.
+  if (outcome.kind !== 'report') {
+    for (const block of blocks) {
+      const rendered = renderAssistantBlock(block, byId, byName, used);
+      if (rendered) node.appendChild(rendered);
+    }
+  } else {
+    const work = blocks.filter((_, index) => index !== outcome.index);
+    if (work.length) {
+      const log = el('details', 'turn-log');
+      const summary = el('summary');
+      summary.appendChild(el('span', null, 'журнал хода'));
+      const startedAt = typeof entry.startedAt === 'number' ? entry.startedAt : null;
+      const finishedAt = typeof last.ts === 'number' ? last.ts : null;
+      const duration = startedAt && finishedAt ? finishedAt - startedAt : null;
+      const meta = turnSummary(work, duration);
+      if (meta) summary.appendChild(el('span', 'turn-meta', meta));
+      log.appendChild(summary);
+
+      const inner = el('div', 'turn-body');
+      for (const block of work) {
+        const rendered = renderAssistantBlock(block, byId, byName, used);
+        if (rendered) inner.appendChild(rendered);
+      }
+      log.appendChild(inner);
+      node.appendChild(log);
+    }
+    const tail = renderAssistantBlock(blocks[outcome.index], byId, byName, used);
+    if (tail) node.appendChild(tail);
+  }
+
+  // результаты, к которым не нашлось вызова
+  for (const result of entry.results) {
+    if (used.has(result)) continue;
+    node.appendChild(
+      toolDetails(result.name, null, { text: toolResultText(result), failed: Boolean(result.is_error) }),
+    );
+  }
+
+  if (last.metrics && typeof last.metrics === 'object') {
+    const parts = [];
+    if (last.metrics.inputTokens) parts.push('in ' + last.metrics.inputTokens);
+    if (last.metrics.outputTokens) parts.push('out ' + last.metrics.outputTokens);
+    if (parts.length) node.appendChild(el('div', 'who', parts.join(' · ')));
+  }
+  return node;
+}
+
+function renderUserEntry(entry) {
+  const node = el('div', 'msg user');
+  node.appendChild(el('div', 'who', 'вы'));
+  for (const block of entry.blocks) {
+    if (block.type === 'text') node.appendChild(renderTextBlock(block, 'user'));
+  }
+  return node;
+}
+
+function renderEntry(entry) {
+  return entry.role === 'user' ? renderUserEntry(entry) : renderAssistantEntry(entry);
+}
+
+// Группировка истории: вызовы инструментов и их результаты относятся к одному
+// ходу агента. Сообщения с ролью user, состоящие только из tool_result, — это
+// не реплики пользователя, а ответы инструментов, поэтому они приклеиваются к
+// текущему блоку агента. В ленте «вы» остаётся только у настоящих сообщений.
+function buildEntries(messages) {
+  const entries = [];
+  let current = null;
+  let lastUserTs = null;
+
+  const asBlocks = (message) =>
+    Array.isArray(message.content) ? message.content : [{ type: 'text', text: String(message.content || '') }];
+
+  for (const message of messages) {
+    const blocks = asBlocks(message).filter(Boolean);
+    if (!blocks.length) continue;
+    const results = blocks.filter((block) => block.type === 'tool_result');
+    const onlyResults = results.length > 0 && blocks.every((block) => block.type === 'tool_result');
+
+    if (message.role === 'user') {
+      if (onlyResults) {
+        if (!current) {
+          current = { role: 'assistant', blocks: [], results: [], messages: [], startedAt: null };
+          entries.push(current);
+        }
+        current.results.push(...results);
+        continue;
+      }
+      current = null;
+      entries.push({
+        role: 'user',
+        blocks: blocks.filter((block) => block.type !== 'tool_result'),
+        message,
+      });
+      lastUserTs = typeof message.ts === 'number' ? message.ts : lastUserTs;
+      continue;
+    }
+
+    if (!current) {
+      current = { role: 'assistant', blocks: [], results: [], messages: [], startedAt: lastUserTs };
+      entries.push(current);
+    }
+    current.blocks.push(...blocks.filter((block) => block.type !== 'tool_result'));
+    if (results.length) current.results.push(...results);
+    current.messages.push(message);
+  }
+  return entries;
+}
+
+async function loadMessages() {
+  if (!state.current) return;
+  const id = encodeURIComponent(state.current.sessionId);
+  try {
+    const data = await api(`/api/sessions/${id}/messages`);
+    renderMessages(data.messages || []);
+  } catch (err) {
+    if (err.code !== 'unauthorized') {
+      $('#feed').appendChild(el('p', 'err', 'не удалось загрузить историю: ' + friendlyError(err)));
+    }
+  }
+}
+
+function renderMessages(messages) {
+  const feed = $('#feed');
+  feed.textContent = '';
+  if (!messages.length) {
+    feed.appendChild(el('p', null, 'История пуста — напишите первую задачу.'));
+  }
+  for (const entry of buildEntries(messages)) feed.appendChild(renderEntry(entry));
+  state.live = null;
+  state.stick = true;
+  scrollBottom(true);
+}
+
+// Живой ход собирается тем же DOM, что и итоговая история: обычный
+// .msg.assistant с .who, details-блоки инструментов и markdown-пузыри.
+// Поэтому после завершения вид не меняется — ничего не «перерисовывается».
+function ensureLive() {
+  if (state.live) return state.live;
+  const box = el('div', 'msg assistant');
+  box.appendChild(el('div', 'who', 'агент'));
+  $('#feed').appendChild(box);
+  state.live = {
+    box,
+    think: null,
+    text: null,
+    textRaw: '',
+    textPending: false,
+    tools: new Map(),
+    seq: 0,
+    startedAt: Date.now(),
+  };
+  return state.live;
+}
+
+// новая итерация — новые блоки «размышление» и «текст»
+function liveNewPhase() {
+  if (!state.live) return;
+  state.live.think = null;
+  state.live.text = null;
+  state.live.textRaw = '';
+}
+
+function touchLive() {
+  scrollBottom();
+}
+
+// markdown перерисовываем не на каждый дельта-чанк, а раз в кадр
+function scheduleLiveRender(live) {
+  if (live.textPending) return;
+  live.textPending = true;
+  const paint = () => {
+    live.textPending = false;
+    if (live.text) live.text.innerHTML = renderMarkdown(live.textRaw);
+    touchLive();
+  };
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(paint);
+  else setTimeout(paint, 60);
+}
+
+// размышление — тот же detailsBlock, что и в итоговой истории (summary + pre)
+function liveThinking(chunk) {
+  const live = ensureLive();
+  if (!live.think) {
+    const details = el('details');
+    details.open = true;
+    details.appendChild(el('summary', null, 'размышление'));
+    const body = el('pre', 'wrap');
+    details.appendChild(body);
+    live.box.appendChild(details);
+    live.think = { details, body };
+  }
+  live.think.body.textContent += chunk;
+  touchLive();
+}
+
+function liveText(chunk) {
+  const live = ensureLive();
+  if (!live.text) {
+    live.text = el('div', 'bubble md');
+    live.box.appendChild(live.text);
+  }
+  live.textRaw += chunk;
+  scheduleLiveRender(live);
+}
+
+function liveTextReset(text) {
+  const live = ensureLive();
+  if (!live.text) {
+    live.text = el('div', 'bubble md');
+    live.box.appendChild(live.text);
+  }
+  live.textRaw = text || '';
+  live.text.innerHTML = renderMarkdown(live.textRaw);
+  touchLive();
+}
+
+// вызов инструмента — ровно тот же блок, что рисует история
+function liveToolStarted(payload) {
+  const live = ensureLive();
+  const id = payload.toolCallId || payload.id || `tool-${++live.seq}`;
+  if (live.tools.has(id)) return live.tools.get(id);
+
+  const details = el('details');
+  details.appendChild(el('summary', null, `инструмент: ${payload.toolName || payload.name || 'tool'}`));
+  if (payload.input != null) {
+    details.appendChild(el('div', 'who', 'запрос'));
+    details.appendChild(
+      pre(typeof payload.input === 'string' ? payload.input : JSON.stringify(payload.input, null, 2)),
+    );
+  }
+  const status = el('div', 'who', 'выполняется…');
+  details.appendChild(status);
+
+  live.box.appendChild(details);
+  const entry = { details, status, finished: false, name: payload.toolName || payload.name || '' };
+  live.tools.set(id, entry);
+  touchLive();
+  return entry;
+}
+
+function liveToolFinished(payload) {
+  const live = ensureLive();
+  const id = payload.toolCallId || payload.id;
+  let entry = id ? live.tools.get(id) : null;
+  if (!entry) entry = liveToolStarted(payload);
+  if (entry.finished) return entry;
+  entry.finished = true;
+
+  const output = payload.output ?? payload.result ?? null;
+  let text;
+  if (typeof output === 'string') text = output;
+  else if (Array.isArray(output)) {
+    text = output
+      .map((item) => {
+        if (item && typeof item === 'object') {
+          const body = item.result ?? item.content ?? item;
+          return typeof body === 'string' ? body : JSON.stringify(body, null, 2);
+        }
+        return String(item);
+      })
+      .join('\n');
+  } else text = output == null ? '' : JSON.stringify(output, null, 2);
+
+  const failed = Boolean(payload.isError || payload.error);
+  if (entry.status && entry.status.parentElement) entry.status.remove();
+  if (failed) entry.details.classList.add('failed');
+  entry.details.appendChild(el('div', 'who', failed ? 'ошибка' : 'результат'));
+  entry.details.appendChild(pre(text || '(пусто)'));
+  touchLive();
+  return entry;
+}
+
+// ход закончился: сворачиваем работу в «журнал хода», как это сделает история.
+// Не сворачиваем, если агент закончил вопросом (ask_question).
+function finalizeLive() {
+  const live = state.live;
+  if (!live) return;
+  // незавершённые инструменты не должны висеть со статусом «выполняется…»
+  for (const entry of live.tools.values()) {
+    if (!entry.finished && entry.status && entry.status.parentElement) {
+      entry.status.textContent = 'результат не получен';
+      entry.finished = true;
+    }
+  }
+  state.live = null;
+
+  const items = Array.from(live.box.children).filter((node) => !node.classList.contains('who'));
+  const last = items[items.length - 1];
+  const endsWithText = Boolean(last && last.classList.contains('bubble') && last.classList.contains('md'));
+  const asked = Array.from(live.tools.values()).some((tool) => /ask|question/i.test(tool.name || ''));
+  if (!endsWithText || asked || items.length < 2) return;
+
+  const log = el('details', 'turn-log');
+  const summary = el('summary');
+  summary.appendChild(el('span', null, 'журнал хода'));
+  const tools = live.tools.size;
+  const thoughts = items.filter((node) => node.tagName === 'DETAILS' && !node.classList.contains('turn-log')).length - tools;
+  const parts = [];
+  if (tools) parts.push(`${tools} ${tools === 1 ? 'инструмент' : 'инструментов'}`);
+  if (thoughts > 0) parts.push(`${thoughts} ${thoughts === 1 ? 'размышление' : 'размышлений'}`);
+  const duration = formatDuration(Date.now() - live.startedAt);
+  if (duration) parts.push(duration);
+  if (parts.length) summary.appendChild(el('span', 'turn-meta', parts.join(' · ')));
+  log.appendChild(summary);
+
+  const body = el('div', 'turn-body');
+  for (const node of items.slice(0, -1)) body.appendChild(node);
+  log.appendChild(body);
+  live.box.insertBefore(log, last);
+}
+
+function clearLive() {
+  if (state.live && state.live.box.parentElement) state.live.box.remove();
+  state.live = null;
+}
+
+let wsGen = 0;
+
+function connectWs() {
+  const gen = ++wsGen;
+  if (state.ws) {
+    try { state.ws.close(); } catch (err) { /* сокет уже закрыт */ }
+    state.ws = null;
+  }
+  if (!state.current) return;
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const url = `${proto}//${location.host}/ws?sessionId=${encodeURIComponent(state.current.sessionId)}`;
+  const ws = new WebSocket(url);
+  state.ws = ws;
+  ws.addEventListener('open', () => setRunState('live', 'ok'));
+  ws.addEventListener('message', (event) => {
+    let data;
+    try { data = JSON.parse(event.data); } catch (err) { return; }
+    if (data.event === 'hub.event') handleHubEvent(data.envelope);
+  });
+  ws.addEventListener('close', () => {
+    if (gen !== wsGen) return;
+    setRunState('live: переподключение', 'bad');
+    setTimeout(() => { if (gen === wsGen && state.current) connectWs(); }, 3000);
+  });
+}
+
+function renderApproval(payload) {
+  const approvalId = payload.approvalId || payload.id;
+  if (!approvalId || state.approvals.has(approvalId)) return;
+  state.approvals.add(approvalId);
+  const sessionId = payload.sessionId || (state.current && state.current.sessionId);
+  const card = el('div', 'approval');
+  card.appendChild(el('div', 'title', 'Требуется подтверждение: ' + (payload.toolName || payload.name || 'инструмент')));
+  const detail = payload.input != null ? payload.input : payload.policy;
+  if (detail != null) {
+    card.appendChild(pre(typeof detail === 'string' ? detail : JSON.stringify(detail, null, 2)));
+  }
+  const row = el('div', 'row');
+  const allow = el('button', 'primary', 'Разрешить');
+  const deny = el('button', 'danger', 'Отклонить');
+  const decide = async (approved) => {
+    allow.disabled = true;
+    deny.disabled = true;
+    try {
+      await api('/api/approvals', {
+        method: 'POST',
+        body: JSON.stringify({ sessionId, approvalId, approved }),
+      });
+      row.replaceChildren(el('span', 'who', approved ? 'разрешено' : 'отклонено'));
+    } catch (err) {
+      allow.disabled = false;
+      deny.disabled = false;
+      card.appendChild(el('div', 'err', err.message));
+    }
+  };
+  allow.addEventListener('click', () => decide(true));
+  deny.addEventListener('click', () => decide(false));
+  row.append(allow, deny);
+  card.appendChild(row);
+  $('#feed').appendChild(card);
+  scrollBottom();
+}
+
+function handleHubEvent(envelope) {
+  if (!envelope) return;
+  const name = envelope.event || '';
+  const payload = envelope.payload || {};
+
+  if (name === 'reasoning.delta') {
+    if (payload.text) liveThinking(payload.text);
+    return;
+  }
+  if (name === 'assistant.delta') {
+    if (payload.text) liveText(payload.text);
+    return;
+  }
+  if (name === 'assistant.finished') {
+    if (typeof payload.text === 'string') liveTextReset(payload.text);
+    return;
+  }
+  if (name === 'run.started') {
+    // предыдущий ход (если остался) фиксируем в ленте, а не стираем
+    finalizeLive();
+    setRunState('running', 'ok');
+    setAbortEnabled(true);
+    return;
+  }
+  if (name === 'iteration.started') {
+    liveNewPhase();
+    setRunState('итерация ' + (payload.iteration ?? '?'), 'ok');
+    return;
+  }
+  if (name === 'tool.started') {
+    liveToolStarted(payload);
+    return;
+  }
+  if (name === 'tool.finished') {
+    liveToolFinished(payload);
+    return;
+  }
+  if (name === 'tool.updated') {
+    // аргументы уже пришли в tool.started; потоковые обновления не дублируем
+    return;
+  }
+  if (name === 'approval.requested') {
+    renderApproval(payload);
+    return;
+  }
+  if (name === 'session.notice') {
+    $('#feed').appendChild(el('div', 'who', payload.message || payload.noticeType || 'notice'));
+    scrollBottom();
+    return;
+  }
+  if (name === 'run.completed' || name === 'run.failed' || name === 'run.aborted') {
+    setRunState(name.replace('run.', ''), name === 'run.failed' ? 'bad' : 'ok');
+    setAbortEnabled(false);
+    if (state.current) {
+      state.current.status = name === 'run.completed' ? 'idle' : name.replace('run.', '');
+      state.current.updatedAt = Date.now();
+      setSessionMeta(state.current);
+    }
+    finalizeLive();
+    setTimeout(() => { loadMessages(); loadSessions(); }, 500);
+  }
+}
+
+async function sendPrompt() {
+  if (!state.current) return;
+  const input = $('#prompt').value.trim();
+  if (!input) return;
+  const mode = $('#mode').value;
+  const attachments = state.attachments.map((item) => ({ name: item.name, content: item.content }));
+  setSendEnabled(false);
+
+  // Своё сообщение добавляем в ленту ДО запроса к API: иначе живые события
+  // агента успевают создать блок и запрос оказывается под ним.
+  const mine = el('div', 'msg user');
+  mine.appendChild(el('div', 'who', 'вы'));
+  mine.appendChild(el('div', 'bubble plain', input));
+  if (attachments.length) {
+    mine.appendChild(el('div', 'who', 'вложения: ' + attachments.map((a) => a.name).join(', ')));
+  }
+  $('#feed').appendChild(mine);
+  state.stick = true;
+  scrollBottom(true);
+
+  try {
+    const result = await api(`/api/sessions/${encodeURIComponent(state.current.sessionId)}/run`, {
+      method: 'POST',
+      body: JSON.stringify({ input, mode, attachments }),
+    });
+    $('#prompt').value = '';
+    state.attachments = [];
+    renderAttachments();
+    setRunState('задача принята', 'ok');
+    setAbortEnabled(true);
+    if (result && result.notice) {
+      $('#feed').appendChild(el('div', 'who', 'ℹ ' + result.notice));
+      scrollBottom(true);
+    }
+  } catch (err) {
+    // запрос не ушёл — убираем наше сообщение из ленты, чтобы не врать
+    mine.remove();
+    if (err.code !== 'unauthorized') setRunState(friendlyError(err), 'bad');
+  } finally {
+    setSendEnabled(true);
+  }
+}
+
+// понятные тексты вместо сырых ошибок хаба
+function friendlyError(err) {
+  const message = String(err && err.message ? err.message : err);
+  if (/session not found|session_not_found/i.test(message)) {
+    return 'сессия недоступна: её рантайм остановлен — создайте новый диалог';
+  }
+  return 'ошибка: ' + message;
+}
+
+async function abortRun() {
+  if (!state.current) return;
+  try {
+    await api(`/api/sessions/${encodeURIComponent(state.current.sessionId)}/abort`, { method: 'POST' });
+    setRunState('остановлено', 'bad');
+  } catch (err) {
+    if (err.message !== 'unauthorized') setRunState('ошибка: ' + err.message, 'bad');
+  }
+}
+
+$('#login-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const token = $('#token').value.trim();
+  const box = $('#login-err');
+  box.classList.add('hidden');
+  try {
+    await api('/api/login', { method: 'POST', body: JSON.stringify({ token }) });
+    showLogin(false);
+    $('#token').value = '';
+    await refreshStatus();
+    startPolling();
+    await loadProviders();
+    await loadSessions();
+  } catch (err) {
+    box.textContent = err.code === 'unauthorized' ? 'неверный токен панели' : err.message;
+    box.classList.remove('hidden');
+  }
+});
+
+$('#logout').addEventListener('click', async () => {
+  try { await api('/api/logout', { method: 'POST' }); } catch (err) { /* токен уже невалиден */ }
+  showLogin(true);
+});
+
+$('#refresh').addEventListener('click', async () => {
+  await refreshStatus();
+  await loadSessions();
+});
+
+$('#send').addEventListener('click', sendPrompt);
+$('#abort').addEventListener('click', abortRun);
+
+// --- мобильные обработчики ---------------------------------------------
+$('#m-menu').addEventListener('click', toggleDrawer);
+$('#scrim').addEventListener('click', closeDrawer);
+$('#m-send').addEventListener('click', sendPrompt);
+$('#m-abort').addEventListener('click', abortRun);
+$('#m-refresh').addEventListener('click', async () => {
+  await refreshStatus();
+  await loadSessions();
+});
+$('#m-logout').addEventListener('click', async () => {
+  closeDrawer();
+  try { await api('/api/logout', { method: 'POST' }); } catch (err) { /* токен уже невалиден */ }
+  showLogin(true);
+});
+$('#drawer-new').addEventListener('click', () => {
+  const form = $('#new-session');
+  form.classList.toggle('collapsed');
+  if (!form.classList.contains('collapsed')) $('#new-cwd').focus();
+});
+
+$('#m-attach').addEventListener('click', () => $('#attach-input').click());
+$('#attach-input').addEventListener('change', async (event) => {
+  await addAttachments(event.target.files);
+  event.target.value = '';
+});
+
+$('#m-mode').addEventListener('click', (event) => {
+  const button = event.target.closest('button[data-mode]');
+  if (button) setMode(button.dataset.mode);
+});
+$('#mode').addEventListener('change', () => setMode($('#mode').value));
+
+$('#m-provider').addEventListener('change', () => {
+  const provider = providerById($('#m-provider').value);
+  fillModelSelect($('#m-model'), $('#m-provider').value, provider && provider.defaultModelId);
+  applyMobileModel();
+});
+$('#m-model').addEventListener('change', applyMobileModel);
+$('#m-effort').addEventListener('change', () => applyEffort($('#m-effort').value));
+
+$('#new-provider').addEventListener('change', syncNewModelSelect);
+$('#session-provider').addEventListener('change', () => {
+  const provider = providerById($('#session-provider').value);
+  fillModelSelect($('#session-model'), $('#session-provider').value, provider && provider.defaultModelId);
+  applySessionModel();
+});
+$('#session-model').addEventListener('change', applySessionModel);
+$('#prompt').addEventListener('keydown', (event) => {
+  if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+    event.preventDefault();
+    sendPrompt();
+  }
+});
+
+$('#new-session').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const cwd = $('#new-cwd').value.trim();
+  if (!cwd) return;
+  const provider = $('#new-provider').value || undefined;
+  const model = $('#new-model').value || undefined;
+  try {
+    const created = await api('/api/sessions', {
+      method: 'POST',
+      body: JSON.stringify({ cwd, provider, model }),
+    });
+    const sessionId = created.sessionId;
+    // У новой сессии ещё нет файла истории, поэтому сервер её пока не отдаёт.
+    // Добавляем локально, чтобы сразу открыть; после первого хода список обновится.
+    let entry = state.sessions.find((item) => item.sessionId === sessionId);
+    if (!entry) {
+      entry = {
+        sessionId,
+        title: 'Новый диалог',
+        cwd,
+        status: 'idle',
+        updatedAt: Date.now(),
+        provider: created.provider,
+        model: created.model,
+        pinned: false,
+        subagent: false,
+        deleted: false,
+      };
+      state.sessions.unshift(entry);
+      $('#session-count').textContent = String(state.sessions.length);
+    }
+    closeDrawer();
+    $('#new-session').classList.add('collapsed');
+    await openSession(entry);
+  } catch (err) {
+    if (err.code !== 'unauthorized') setRunState('ошибка: ' + err.message, 'bad');
+  }
+});
+
+(async function init() {
+  initStickyScroll();
+  const hub = await refreshStatus();
+  if (hub) {
+    startPolling();
+    await loadProviders();
+    await loadSessions();
+  }
+})();
+</script>
+
+</body>
+</html>
