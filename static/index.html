@@ -940,6 +940,7 @@ function unwrapUserInput(text) {
   return String(text == null ? '' : text)
     .replace(/<user_input[^>]*>/gi, '')
     .replace(/<\/user_input>/gi, '')
+    .replace(/\[PANEL_INTERNAL_INSTRUCTIONS\][\s\S]*?\[\/PANEL_INTERNAL_INSTRUCTIONS\]/g, '')
     .trim();
 }
 
