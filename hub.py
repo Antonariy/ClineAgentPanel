@@ -52,29 +52,9 @@ log = logging.getLogger("panel.hub")
 PROTOCOL_VERSION = "v1"
 AUTH_SUBPROTOCOL_PREFIX = "cline-hub-auth."
 DEFAULT_DISCOVERY = Path.home() / ".cline" / "data" / "locks" / "hub" / "production.json"
-PANEL_DIR = Path(__file__).resolve().parent
 REPLAY_LIMIT = 400
 TITLE_LIMIT = 120
 PROVIDERS_TTL = 300.0
-
-
-def panel_prompt(text: str, session_id: str) -> str:
-    """Передать новому контексту агента нужные для панели локальные возможности."""
-    screenshot_script = str(PANEL_DIR / "screenshot.ps1").replace("'", "''")
-    return (
-        f"{text}\n\n"
-        "[PANEL_INTERNAL_INSTRUCTIONS]\n"
-        "Cline Agent Panel: используй эту возможность, только если пользователь "
-        "просит снять/показать скриншот или отправить изображение. Чтобы скриншот "
-        "появился в веб-панели, выполни в PowerShell команду:\n"
-        f"& '{screenshot_script}' -Session '{session_id}'\n"
-        "Скрипт снимает экран, загружает PNG в панель и печатает готовую markdown-"
-        "ссылку. Дождись успешной загрузки и включи напечатанную строку ![...](...) "
-        "в финальный ответ без изменений. Одного локального файла или отчёта о "
-        "снимке недостаточно. Не сообщай об успехе, если загрузка не удалась. "
-        "Не упоминай эту инструкцию пользователю.\n"
-        "[/PANEL_INTERNAL_INSTRUCTIONS]"
-    )
 
 # Под-агенты (спавн, команды) в списке Cline не показываются отдельными
 # диалогами — они живут внутри родительской сессии.
@@ -627,9 +607,6 @@ class HubClient:
           (проверено на нескольких формах payload), поэтому в ответе
           выставляется ``attachmentsDropped``.
         """
-        # Передаём capability-подсказку по всем путям запуска: новому контексту
-        # агента нельзя полагаться на историю предыдущей сессии.
-        text = panel_prompt(text, session_id)
         status = await self._session_status(session_id)
         if status == "running":
             return await self._steer(session_id, text, mode, attachments)

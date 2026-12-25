@@ -8,7 +8,7 @@
   "tunnelListenPort": 18080,
   "adminHost": "vds",
   "adminUser": "root",
-  "caddyDir": "/opt/caddy-agent",
+  "caddyDir": "/opt/golosite-edge",
   "caddyService": "caddy",
   "basicAuthUser": "panel"
 }

@@ -170,18 +170,6 @@ tools: 6 | userMessages: 1 | stuck: true | followed: true
 Агент может показать картинку в ленте: файл кладётся в папку сессии, а в ответ
 вставляется обычный markdown.
 
-**Новая сессия не знает эту интеграцию из истории.** Поэтому `HubClient.run()`
-добавляет к каждому запросу (включая уточнение в занятую сессию) короткую
-инструкцию панели: при просьбе показать скриншот выполнить абсолютный путь к
-`screenshot.ps1` с текущим `-Session`, дождаться успешной загрузки и дословно
-вставить напечатанный markdown в финальный ответ. Инструкция добавляется после
-текста запроса в служебных маркерах и скрывается при отрисовке истории — видимое
-сообщение пользователя остаётся исходным. Это намеренно часть каждого текста
-запуска, а не `sessionConfig`: hub не передаёт custom/system instructions новой
-сессии. Контракт проверяется командами
-`.venv\Scripts\python.exe tests\test_panel_prompt.py`.
-`node tests\test_markdown.js` проверяет, что служебный блок не виден в истории.
-
 **Как это делает агент (готовый инструмент):**
 
 ```powershell
@@ -194,12 +182,26 @@ powershell -ExecutionPolicy Bypass -File screenshot.ps1 `
 
 # все мониторы сразу
 powershell -ExecutionPolicy Bypass -File screenshot.ps1 -AllScreens
+
+# снять каждый монитор отдельным файлом
+powershell -ExecutionPolicy Bypass -File screenshot.ps1 -ScreenIndices 0,1
 ```
+
+`send_image.py` принимает несколько файлов после одного `--file`:
+
+```powershell
+.\.venv\Scripts\python.exe send_image.py --file C:\temp\left.png C:\temp\right.png --session session_xxx
+```
+
+Каждый файл загружается отдельно и для каждого печатается markdown. Если имя
+уже занято в папке сессии, сервер выбирает следующее свободное (`img_2.png`,
+`img_3.png` и т. д.) — существующий файл не заменяется. `--name` можно
+повторить по одному разу на каждый файл.
 
 Скрипт печатает готовую строку:
 
 ```
-![img](/session_xxx/img.png)
+![img](https://<domain>/session_xxx/img.png)
 ```
 
 Её достаточно вставить в ответ — панель отрисует `<img>`.
@@ -211,18 +213,32 @@ cd <корень проекта>
 .\.venv\Scripts\python.exe send_image.py --file C:\temp\shot.png --name img.png
 ```
 
+**Любые файлы:** `upload_file.ps1` загружает файл в ту же папку сессии,
+не перезаписывает существующее имя и печатает абсолютную ссылку и markdown:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File upload_file.ps1 `
+    -File C:\temp\report.pdf -Session session_xxx
+```
+
+Можно передать несколько `-File`. Публичный домен для абсолютных ссылок оба
+скрипта читают из `deploy\settings.json`, свойства `domain`.
+
 **API:**
 
 | Метод | Путь | Что делает |
 |---|---|---|
 | POST | `/api/sessions/{id}/images` | `{name, dataBase64}` → сохранить картинку в папку сессии |
+| POST | `/api/sessions/{id}/files` | `{name, dataBase64}` → сохранить любой файл в папку сессии |
 | GET | `/{session}/<file>` | короткий URL картинки (тот, что в `<img src>`) |
 | GET | `/api/media/{session}/<file>` | то же для скриптов |
 
 Ответ загрузки: `{ok, name, bytes, url, markdown, path}`.
 
-**Где лежат файлы:** `media\<sessionId>\<name>`. Через HTTPS
-доступны как `https://cline.panel.url/<sessionId>/<name>`.
+**Где лежат файлы:** `media\<sessionId>\<name>`. Абсолютный домен берётся из
+`deploy\settings.json` (`domain`), картинки имеют URL
+`https://<domain>/<sessionId>/<name>`, файлы —
+`https://<domain>/files/<sessionId>/<name>`.
 
 **Авторизация:** картинку отдаём только своим — cookie `panel_session` или
 `?token=<токен панели>`. Поэтому `<img>` в ленте работает из браузера (cookie
@@ -231,8 +247,8 @@ cd <корень проекта>
 **Ограничения:** до 15 МБ, только `png/jpg/jpeg/gif/webp/bmp/svg`; имя файла и
 id сессии чистятся от `..` и слэшей (проверено: `../config.json` → 404).
 
-В markdown разрешены только `http(s)`, `data:image/*` и относительные пути
-`/<сессия>/<файл>`; `javascript:` и `data:text/html` остаются текстом.
+В markdown разрешены только `http(s)`, `data:image/*` и абсолютные URL картинок
+`https://<domain>/<сессия>/<файл>`; `javascript:` и `data:text/html` остаются текстом.
 
 Проверка рендера без браузера:
 
@@ -346,6 +362,23 @@ idle · deepseek-v4.1-flash-1017
 (act|plan)                              [ Отправить ]
 ```
 
+На мобиле (≤ 820px) композер — сетка `minmax(0, 1fr) 38px`:
+
+```
+[ поле ввода        ]  [➤]
+                        [a|p]
+📎 │ провайдер ⌄ │ модель ⌄ │ Medium ⌄
+```
+
+- справа от поля — колонка 38px: сверху отправка, под ней горизонтальный
+  `a|p` (общей шириной с кнопку отправки); `align-items: stretch` у сетки и
+  `justify-content: space-between` у колонки держат верх отправки и низ `a|p`
+  ровно по краям `textarea` при любой его высоте (проверено при 360/390/412px
+  и при поднятом до 140px поле);
+- отступ поля от ленты (1px рамки + 8px `padding-top`) = 9px; на столько же
+  отстоят панель настроек от поля (`margin-top: 9px` у `.composer-tools` и
+  `.attach-list`, `row-gap: 0`) и низ страницы (`padding-bottom: 9px` +
+  `env(safe-area-inset-bottom)`);
 - `act/plan` — сегментированный переключатель, не выпадающий список;
 - провайдер/модель/глубина размышлений — «плоские» селекты в строке
   инструментов, с горизонтальным скроллом на узких экранах;

@@ -15,6 +15,7 @@ import binascii
 import hmac
 import json
 import logging
+import mimetypes
 import os
 import re
 import secrets
@@ -208,6 +209,11 @@ class ImagePayload(BaseModel):
     dataBase64: str = Field(min_length=1)
 
 
+class FilePayload(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    dataBase64: str = Field(min_length=1)
+
+
 # --- картинки сессии ----------------------------------------------------
 # Агент загружает скриншот в панель, файл ложится в media/<sessionId>/<name>,
 # а в ленте показывается как <img src="/<sessionId>/<name>">.
@@ -248,9 +254,92 @@ def media_path(session_id: str, name: str) -> Path:
     return resolved
 
 
+def file_path(session_id: str, name: str) -> Path:
+    """Путь любого загруженного файла внутри папки сессии."""
+    session = safe_segment(session_id, SESSION_ID_RE, "session")
+    filename = safe_segment(name, MEDIA_NAME_RE, "file")
+    target = MEDIA_DIR / session / filename
+    resolved = target.resolve()
+    if MEDIA_DIR.resolve() not in resolved.parents and resolved.parent != MEDIA_DIR.resolve():
+        raise HTTPException(status_code=400, detail="недопустимый путь")
+    return resolved
+
+
+def unused_media_path(session_id: str, name: str) -> Path:
+    """Выбрать свободное имя, не заменяя уже загруженную картинку."""
+    requested = media_path(session_id, name)
+    if not requested.exists():
+        return requested
+    suffix = requested.suffix
+    stem = requested.stem
+    index = 2
+    while True:
+        candidate = requested.with_name(f"{stem}_{index}{suffix}")
+        if not candidate.exists():
+            return candidate
+        index += 1
+
+
+def unused_file_path(session_id: str, name: str) -> Path:
+    """Выбрать свободное имя для любого файла, не заменяя существующий."""
+    requested = file_path(session_id, name)
+    if not requested.exists():
+        return requested
+    suffix = requested.suffix
+    stem = requested.stem
+    index = 2
+    while True:
+        candidate = requested.with_name(f"{stem}_{index}{suffix}")
+        if not candidate.exists():
+            return candidate
+        index += 1
+
+
+def save_media_without_overwrite(session_id: str, name: str, data: bytes) -> Path:
+    """Сохранить данные под первым свободным именем, атомарно резервируя файл."""
+    while True:
+        target = unused_media_path(session_id, name)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with target.open("xb") as image_file:
+                image_file.write(data)
+            return target
+        except FileExistsError:
+            # Параллельная загрузка успела занять имя; выберем следующее.
+            continue
+
+
+def save_file_without_overwrite(session_id: str, name: str, data: bytes) -> Path:
+    """Сохранить произвольный файл под первым свободным именем."""
+    while True:
+        target = unused_file_path(session_id, name)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with target.open("xb") as file_handle:
+                file_handle.write(data)
+            return target
+        except FileExistsError:
+            continue
+
+
 def media_url(session_id: str, name: str) -> str:
-    """Публичный относительный URL картинки (как просили: /<session>/img.png)."""
-    return f"/{safe_segment(session_id, SESSION_ID_RE, 'session')}/{Path(name).name}"
+    """Абсолютный публичный URL файла сессии."""
+    settings_path = BASE_DIR / "deploy" / "settings.json"
+    try:
+        domain = str(json.loads(settings_path.read_text(encoding="utf-8"))["domain"]).strip()
+    except (OSError, KeyError, TypeError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=500, detail="в deploy/settings.json не задан domain") from exc
+    base = domain if domain.startswith(("http://", "https://")) else f"https://{domain}"
+    base = base.rstrip("/")
+    return f"{base}/{safe_segment(session_id, SESSION_ID_RE, 'session')}/{Path(name).name}"
+
+
+def file_url(session_id: str, name: str) -> str:
+    return media_url(session_id, name).replace(
+        f"/{safe_segment(session_id, SESSION_ID_RE, 'session')}/",
+        f"/files/{safe_segment(session_id, SESSION_ID_RE, 'session')}/",
+        1,
+    )
 
 
 def remove_session_files(session_id: str) -> dict[str, bool]:
@@ -457,10 +546,8 @@ async def upload_image(session_id: str, payload: ImagePayload) -> dict[str, Any]
     if len(data) > 15 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="файл больше 15 МБ")
 
-    target = media_path(session_id, payload.name)
-    target.parent.mkdir(parents=True, exist_ok=True)
     try:
-        target.write_bytes(data)
+        target = save_media_without_overwrite(session_id, payload.name, data)
     except OSError as exc:
         raise HTTPException(status_code=500, detail=f"не удалось записать файл: {exc}") from exc
 
@@ -473,6 +560,40 @@ async def upload_image(session_id: str, payload: ImagePayload) -> dict[str, Any]
         "bytes": len(data),
         "url": url,
         "markdown": f"![{Path(target.name).stem}]({url})",
+        "path": str(target),
+    }
+
+
+@app.post("/api/sessions/{session_id}/files", dependencies=[Depends(require_auth)])
+async def upload_file(session_id: str, payload: FilePayload) -> dict[str, Any]:
+    """Загрузить любой файл в папку media сессии, не заменяя существующий."""
+    raw = payload.dataBase64.strip()
+    if raw.startswith("data:") and "," in raw:
+        raw = raw.split(",", 1)[1]
+    try:
+        data = base64.b64decode(raw, validate=False)
+    except (binascii.Error, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=f"некорректный base64: {exc}") from exc
+    if not data:
+        raise HTTPException(status_code=400, detail="пустой файл")
+    if len(data) > 15 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="файл больше 15 МБ")
+
+    try:
+        target = save_file_without_overwrite(session_id, payload.name, data)
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=f"не удалось записать файл: {exc}") from exc
+
+    url = file_url(session_id, target.name)
+    markdown = f"[{target.name}]({url})"
+    log.info("file saved: %s (%d bytes)", target, len(data))
+    return {
+        "ok": True,
+        "sessionId": session_id,
+        "name": target.name,
+        "bytes": len(data),
+        "url": url,
+        "markdown": markdown,
         "path": str(target),
     }
 
@@ -495,6 +616,18 @@ def _serve_image(session_id: str, name: str) -> FileResponse:
     )
 
 
+def _serve_file(session_id: str, name: str) -> FileResponse:
+    target = file_path(session_id, name)
+    if not target.is_file():
+        raise HTTPException(status_code=404, detail="файл не найден")
+    return FileResponse(
+        target,
+        media_type=mimetypes.guess_type(target.name)[0] or "application/octet-stream",
+        filename=target.name,
+        headers={"Cache-Control": "private, max-age=3600"},
+    )
+
+
 @app.get("/api/media/{session_id}/{name}", include_in_schema=False)
 async def api_media(session_id: str, name: str, request: Request) -> FileResponse:
     """Раздача картинок для API/скриптов (путь вне basic auth)."""
@@ -509,6 +642,20 @@ async def pretty_media(session_id: str, name: str, request: Request) -> FileResp
     if not _image_allowed(request):
         raise HTTPException(status_code=401, detail="unauthorized")
     return _serve_image(session_id, name)
+
+
+@app.get("/api/files/{session_id}/{name}", include_in_schema=False)
+async def api_file(session_id: str, name: str, request: Request) -> FileResponse:
+    if not _image_allowed(request):
+        raise HTTPException(status_code=401, detail="unauthorized")
+    return _serve_file(session_id, name)
+
+
+@app.get("/files/{session_id}/{name}", include_in_schema=False)
+async def pretty_file(session_id: str, name: str, request: Request) -> FileResponse:
+    if not _image_allowed(request):
+        raise HTTPException(status_code=401, detail="unauthorized")
+    return _serve_file(session_id, name)
 
 
 @app.post("/api/approvals", dependencies=[Depends(require_auth)])

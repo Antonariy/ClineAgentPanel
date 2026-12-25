@@ -26,7 +26,7 @@ deploy\
   caddy\
     agent-block.tpl       шаблон блока Caddy для домена панели (в git)
     agent-block.txt       собранный блок (не в git)
-    caddy-apply.sh        применить блок на сервере (валидация + force-recreate)
+  caddy-apply.sh        обновить только agent-snippet (валидация + graceful reload)
   scripts\
     setup-tunnel-user.sh  пользователь tunnel и ограничения sshd на сервере
   secrets\                не в git
@@ -63,6 +63,26 @@ ssh-keyscan -t ed25519 <vpsHost> > deploy\secrets\vds\known_hosts_vds
 Скрипт пишет `deploy\ssh\config`, `deploy\secrets\vds\config`,
 `deploy\caddy\agent-block.txt`: подставляет домен, IP, логин и bcrypt-хеш
 пароля из `deploy\secrets\panel-hash.txt`.
+
+## Изоляция сервисов и общий внешний Caddy
+
+На production панель агента не имеет Docker-контейнера: она работает на Windows
+и подключается к VDS исходящим SSH reverse-туннелем. `agent.golosite.ru` — только
+виртуальный хост в общем внешнем Caddy. Настройки и секреты панели не содержат
+конфигурацию MSP или корневого сайта.
+
+```text
+golosite-edge (Compose: /opt/golosite-edge; конфиги: C:\secrets\caddy)
+  ├── golosite.ru/*         → root-site:80 (отдельный Compose-проект root)
+  ├── golosite.ru/msp/*     → msp-app:8000 (отдельный Compose-проект MSP)
+  └── agent.golosite.ru/*   → 172.17.0.1:18080 → SSH reverse-туннель
+```
+
+Изменения в проекте панели не должны менять конфиги или пересобирать контейнеры
+root/MSP. `caddy-apply.sh` обновляет отдельный `/opt/golosite-edge/sites/agent.caddy`,
+валидирует общий конфиг и делает graceful `caddy reload`; он не выполняет
+`docker compose up`, `restart` или `down`. Gateway общий, но штатное обновление
+agent не пересоздаёт его контейнер, поэтому MSP и root не затрагиваются.
 
 ## Как устроен канал
 
@@ -145,12 +165,12 @@ ssh -F deploy\secrets\vds\config vds "cd <caddyDir> && docker compose exec -T <c
 $s = Get-Content deploy\settings.json -Raw | ConvertFrom-Json
 Get-Content deploy\caddy\agent-block.txt -Raw | ssh -F deploy\secrets\vds\config vds "cat > /tmp/agent-block.txt"
 Get-Content deploy\caddy\caddy-apply.sh -Raw | ssh -F deploy\secrets\vds\config vds "cat > /tmp/caddy-apply.sh && CADDY_DIR='$($s.caddyDir)' CADDY_SERVICE='$($s.caddyService)' bash /tmp/caddy-apply.sh"
-```
 
-Скрипт делает бэкап `Caddyfile.bak.<дата>`, валидирует конфиг и пересоздаёт
-caddy (`--force-recreate`: Caddyfile примонтирован отдельным файлом, и `reload`
-прочитал бы старый inode). Каталог и имя сервиса берутся из переменных
-`CADDY_DIR` / `CADDY_SERVICE` (значения — из `deploy\settings.json`; по умолчанию `/opt/caddy-agent` и `caddy`).
+
+Скрипт делает бэкап `sites/agent.caddy.bak.<дата>`, атомарно обновляет только
+agent-snippet, валидирует общий Caddyfile и делает graceful reload. Каталог и
+сервис берутся из `deploy\\settings.json` (`caddyDir`, `caddyService`); значения
+production — `/opt/golosite-edge` и `caddy`. Контейнер Caddy не пересоздаётся.
 
 ## Безопасность
 

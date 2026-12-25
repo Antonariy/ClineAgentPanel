@@ -227,7 +227,7 @@ icacls deploy\secrets /inheritance:r /grant:r "${me}:(OI)(CI)F"
 ssh -F deploy\secrets\vds\config vds "hostname; id -un"   # root@VDS
 ```
 
-## 6. Caddy для домена панели
+## 6. Маршрут панели во внешнем Caddy
 
 Готовый блок лежит в `deploy\caddy\agent-block.txt` (собран из
 `agent-block.tpl`, шаг 5.3): TLS (Let's Encrypt автоматически), `basic_auth` на
@@ -236,45 +236,15 @@ ssh -F deploy\secrets\vds\config vds "hostname; id -un"   # root@VDS
 не прикладывает HTTP-авторизацию к `fetch`/XHR, и на телефоне вход уходит в
 бесконечный цикл «диалог → форма → диалог».
 
-### 6.1. Чистый VDS (своего Caddy ещё нет)
+### Единый ingress для всех доменов
 
-```powershell
-ssh root@<vpsHost> "mkdir -p /opt/caddy-agent"
-Get-Content deploy\caddy\agent-block.txt -Raw | ssh root@<vpsHost> "cat > /opt/caddy-agent/Caddyfile"
-```
+На `golosite.ru` внешний Caddy — отдельный инфраструктурный Compose-проект
+`/opt/golosite-edge`, определённый в `C:\secrets\caddy`. Он единственный
+владелец портов 80/443. Не создавайте второй Caddy и не запускайте его Compose
+из проекта панели. `agent.golosite.ru` — отдельный site-snippet; root и MSP имеют
+свои Compose-проекты и Docker-сервисы.
 
-`/opt/caddy-agent/compose.yaml`:
-
-```yaml
-name: caddy-agent
-
-services:
-  caddy:
-    image: caddy:2-alpine
-    restart: unless-stopped
-    ports:
-      - "80:80"
-      - "443:443"
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy_data:/data
-      - caddy_config:/config
-
-volumes:
-  caddy_data:
-  caddy_config:
-```
-
-```bash
-cd /opt/caddy-agent && docker compose up -d && docker compose logs --tail 30 caddy
-```
-
-В `deploy\settings.json` для этого варианта укажите `"caddyDir": "/opt/caddy-agent"`.
-
-### 6.2. VDS, где уже работает Caddy другого проекта
-
-Если на VDS уже есть compose-проект с Caddy (порт 80/443 занят им), блок
-дописывается в его Caddyfile скриптом `caddy-apply.sh`:
+Добавить или обновить **только agent snippet**:
 
 ```powershell
 $s = Get-Content deploy\settings.json -Raw | ConvertFrom-Json
@@ -282,15 +252,12 @@ Get-Content deploy\caddy\agent-block.txt -Raw | ssh -F deploy\secrets\vds\config
 Get-Content deploy\caddy\caddy-apply.sh -Raw | ssh -F deploy\secrets\vds\config vds "cat > /tmp/caddy-apply.sh && CADDY_DIR='$($s.caddyDir)' CADDY_SERVICE='$($s.caddyService)' bash /tmp/caddy-apply.sh"
 ```
 
-Скрипт делает бэкап `Caddyfile.bak.<дата>`, проверяет конфиг через
-`caddy validate` во временном контейнере и пересоздаёт caddy
-(`--force-recreate`). Каталог и сервис — из переменных `CADDY_DIR` и
-`CADDY_SERVICE` — значения берутся из `deploy\settings.json` (`caddyDir`,
-`caddyService`); по умолчанию `/opt/caddy-agent` и `caddy`.
+Скрипт сохраняет резервную копию только `sites/agent.caddy`, проверяет весь
+активный Caddyfile внутри текущего Caddy-контейнера и делает graceful reload.
+Он не пересоздаёт Caddy и не запускает Compose для MSP/root.
 
-Важно: Caddyfile примонтирован **отдельным файлом**. После любой правки нужен
-`docker compose up -d --force-recreate caddy`, а не `caddy reload` — иначе
-контейнер продолжит читать старый inode.
+Для новых серверов сначала разворачивается и проверяется внешний ingress и его
+маршруты согласно `C:\secrets\README.md`; только потом настраивается туннель.
 
 ## 7. Пользователь tunnel на сервере
 

@@ -283,14 +283,37 @@
     pre, details, .md, .md > *, .bubble { min-width: 0; max-width: 100%; }
     pre, details { overflow-x: auto; }
     .bubble, .md p, .md li, .md td, .md code { overflow-wrap: anywhere; }
-    .composer-mobile { min-width: 0; }
-    #m-send { flex: 0 0 auto; }
+    /* справа от поля: отправка сверху, a/p снизу; колонка тянется по высоте textarea */
+    .composer-mobile {
+      display: flex; flex-direction: column; align-items: stretch; justify-content: space-between;
+      gap: 4px; min-width: 38px; width: 38px; flex: 0 0 38px; align-self: stretch;
+    }
+    #m-send { flex: 0 0 auto; min-width: 38px; min-height: 38px; padding: 7px; }
+    #m-send svg { width: 19px; height: 19px; }
 
-    /* композер как в Cline */
-    .composer { padding: 8px 10px calc(8px + env(safe-area-inset-bottom)); gap: 6px; }
+    /* композер: поле слева, отправка и a/p справа; панель настроек ниже.
+       Отступ поля от ленты = 1px рамки + 8px padding-top = 9px — на столько же
+       отстоят панель настроек от поля и низ страницы (margin-top / padding-bottom). */
+    .composer {
+      padding: 8px 10px calc(9px + env(safe-area-inset-bottom));
+      column-gap: 6px; row-gap: 0;
+    }
+    .composer > textarea { grid-area: input; min-width: 0; }
+    .composer > .composer-mobile { grid-area: actions; }
+    .composer > .composer-tools { grid-area: tools; margin-top: 9px; }
+    .composer > .attach-list { grid-area: attachments; margin-top: 9px; }
+    .composer {
+      grid-template-columns: minmax(0, 1fr) 38px;
+      grid-template-areas:
+        "input actions"
+        "attachments attachments"
+        "tools tools";
+      align-items: stretch;
+    }
     .composer-tools {
       display: flex; align-items: center; gap: 4px;
       overflow-x: auto; scrollbar-width: none;
+      width: 100%; min-width: 0;
     }
     .composer-tools::-webkit-scrollbar { display: none; }
     select.bare {
@@ -300,14 +323,14 @@
     }
     .ct-sep { width: 1px; height: 18px; background: var(--line); flex: 0 0 auto; margin: 0 2px; }
     .composer-desktop { display: none; }
-    .composer-mobile { display: flex; align-items: center; gap: 8px; }
+    /* a/p — горизонтально, общей шириной с кнопку отправки (38px) */
     .segmented {
-      display: inline-flex; border: 1px solid var(--line);
-      border-radius: 999px; overflow: hidden; flex: 0 0 auto;
+      display: flex; flex-direction: row; width: 100%;
+      border: 1px solid var(--line); border-radius: 8px; overflow: hidden; flex: 0 0 auto;
     }
     .segmented button {
-      border: 0; border-radius: 0; padding: 5px 13px;
-      font-size: 12px; background: transparent; color: var(--muted);
+      flex: 1 1 0; min-width: 0; border: 0; border-radius: 0; padding: 4px 0;
+      min-height: 24px; font-size: 12px; line-height: 1.2; background: transparent; color: var(--muted);
     }
     .segmented button.on { background: var(--accent); color: #fff; font-weight: 600; }
     textarea { min-height: 52px; font-size: 16px; } /* 16px — без зума в iOS */
@@ -431,12 +454,13 @@
         <span class="badge" id="run-state"></span>
       </div>
       <div class="composer-mobile">
+        <button class="primary icon-btn" id="m-send" type="button" title="Отправить" aria-label="Отправить" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 21 3l-5.5 18-4.1-7.4L3 11.5Z"/><path d="m11.4 13.6 9.2-10.2"/></svg>
+        </button>
         <div class="segmented" id="m-mode">
-          <button type="button" data-mode="act" class="on">act</button>
-          <button type="button" data-mode="plan">plan</button>
+          <button type="button" data-mode="act" class="on" aria-label="Режим act">a</button>
+          <button type="button" data-mode="plan" aria-label="Режим plan">p</button>
         </div>
-        <span class="spacer"></span>
-        <button class="primary" id="m-send" disabled>Отправить</button>
       </div>
     </div>
     <input type="file" id="attach-input" multiple hidden>
@@ -628,8 +652,8 @@ function setSessionMeta(session) {
     return;
   }
   line1.textContent = [session.status, session.model].filter(Boolean).join(' · ');
-  line2.textContent = [fmtTime(session.updatedAt), session.cwd].filter(Boolean).join(' · ');
-  const title = `${session.title || ''}\n${session.cwd || ''}\n${session.sessionId}`;
+  line2.textContent = fmtTime(session.updatedAt);
+  const title = `${session.title || ''}\n${session.sessionId}`;
   line1.title = title;
   line2.title = title;
 }
@@ -686,6 +710,10 @@ function setSendEnabled(enabled) {
 function setAbortEnabled(enabled) {
   $('#abort').disabled = !enabled;
   $('#m-abort').disabled = !enabled;
+}
+
+function sessionCanAbort(session) {
+  return Boolean(session && session.status === 'running');
 }
 
 // --- мобильный дровер со списком сессий ---------------------------------
@@ -769,6 +797,15 @@ async function loadSessions() {
     return;
   }
   state.sessions = data.sessions || [];
+  if (state.current) {
+    const fresh = state.sessions.find((item) => item.sessionId === state.current.sessionId);
+    if (fresh) {
+      state.current.status = fresh.status;
+      state.current.updatedAt = fresh.updatedAt;
+      setSessionMeta(state.current);
+      setAbortEnabled(sessionCanAbort(fresh));
+    }
+  }
   $('#session-count').textContent = String(state.sessions.length);
   const box = $('#sessions');
   box.textContent = '';
@@ -781,8 +818,6 @@ async function loadSessions() {
     if (session.pinned) head.appendChild(el('span', 'pin', '★'));
     head.appendChild(el('span', 'title', session.title || 'Без названия'));
     node.appendChild(head);
-
-    node.appendChild(el('div', 'path', session.cwd || '—'));
 
     const meta = el('div', 'meta');
     meta.appendChild(el('span', null, session.status || 'unknown'));
@@ -801,7 +836,7 @@ async function loadSessions() {
     });
     node.appendChild(del);
 
-    node.title = `${session.title || ''}\n${session.cwd || ''}\n${session.sessionId}`;
+    node.title = `${session.title || ''}\n${session.sessionId}`;
     node.addEventListener('click', () => {
       closeDrawer();
       openSession(session);
@@ -880,7 +915,7 @@ async function openSession(session) {
   $('#m-title').title = session.title || '';
   $('#chat-id').textContent = session.sessionId;
   setSendEnabled(true);
-  setAbortEnabled(true);
+  setAbortEnabled(sessionCanAbort(session));
   if (!$('#new-cwd').value) $('#new-cwd').value = session.cwd || '';
   if (session.effort) $('#m-effort').value = session.effort;
   setRunState(session.status === 'running' ? 'running' : '', session.status === 'running' ? 'ok' : '');
@@ -940,7 +975,6 @@ function unwrapUserInput(text) {
   return String(text == null ? '' : text)
     .replace(/<user_input[^>]*>/gi, '')
     .replace(/<\/user_input>/gi, '')
-    .replace(/\[PANEL_INTERNAL_INSTRUCTIONS\][\s\S]*?\[\/PANEL_INTERNAL_INSTRUCTIONS\]/g, '')
     .trim();
 }
 
@@ -1636,6 +1670,10 @@ function handleHubEvent(envelope) {
     // предыдущий ход (если остался) фиксируем в ленте, а не стираем
     finalizeLive();
     setRunState('running', 'ok');
+    if (state.current) {
+      state.current.status = 'running';
+      setSessionMeta(state.current);
+    }
     setAbortEnabled(true);
     return;
   }
@@ -1669,7 +1707,7 @@ function handleHubEvent(envelope) {
     setRunState(name.replace('run.', ''), name === 'run.failed' ? 'bad' : 'ok');
     setAbortEnabled(false);
     if (state.current) {
-      state.current.status = name === 'run.completed' ? 'idle' : name.replace('run.', '');
+      state.current.status = 'idle';
       state.current.updatedAt = Date.now();
       setSessionMeta(state.current);
     }
@@ -1682,9 +1720,12 @@ async function sendPrompt() {
   if (!state.current) return;
   const input = $('#prompt').value.trim();
   if (!input) return;
+  const draft = input;
   const mode = $('#mode').value;
   const attachments = state.attachments.map((item) => ({ name: item.name, content: item.content }));
   setSendEnabled(false);
+  // Очищаем поле немедленно: запрос к API может занять заметное время.
+  $('#prompt').value = '';
 
   // Своё сообщение добавляем в ленту ДО запроса к API: иначе живые события
   // агента успевают создать блок и запрос оказывается под ним.
@@ -1703,11 +1744,12 @@ async function sendPrompt() {
       method: 'POST',
       body: JSON.stringify({ input, mode, attachments }),
     });
-    $('#prompt').value = '';
     state.attachments = [];
     renderAttachments();
     setRunState('задача принята', 'ok');
-    setAbortEnabled(true);
+    // Для свободной сессии ждём run.started; при уточнении уже выполняемого
+    // хода оставляем кнопку активной.
+    setAbortEnabled(sessionCanAbort(state.current));
     if (result && result.notice) {
       $('#feed').appendChild(el('div', 'who', 'ℹ ' + result.notice));
       scrollBottom(true);
@@ -1715,6 +1757,8 @@ async function sendPrompt() {
   } catch (err) {
     // запрос не ушёл — убираем наше сообщение из ленты, чтобы не врать
     mine.remove();
+    // При ошибке возвращаем черновик, чтобы пользователь не потерял ввод.
+    $('#prompt').value = draft;
     if (err.code !== 'unauthorized') setRunState(friendlyError(err), 'bad');
   } finally {
     setSendEnabled(true);

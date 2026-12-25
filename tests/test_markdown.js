@@ -23,18 +23,11 @@ const samples = {
   'экранирование html': `опасно: <script>alert(1)</script> и <img src=x onerror=alert(2)>`,
   'курсив и зачёркнутый': `это *курсив*, это ~~удалено~~, а это __жирный__`,
   'обёртка user_input': `<user_input mode="act">тест. просто ответь ок.</user_input>`,
-  'скрытие инструкции панели из истории': `сделай скриншот и покажи\n\n[PANEL_INTERNAL_INSTRUCTIONS]\nвнутренняя команда\n[/PANEL_INTERNAL_INSTRUCTIONS]`,
 };
 
 for (const [name, input] of Object.entries(samples)) {
-  if (name === 'обёртка user_input' || name === 'скрытие инструкции панели из истории') {
-    const out = api.unwrapUserInput(input);
-    console.log(`\n### ${name}\n${JSON.stringify(out)}`);
-    if (name === 'скрытие инструкции панели из истории'
-      && (out !== 'сделай скриншот и покажи' || out.includes('внутренняя команда'))) {
-      console.log('!!! СЛУЖЕБНАЯ ИНСТРУКЦИЯ ПОПАЛА В ВИДИМУЮ ИСТОРИЮ');
-      process.exitCode = 2;
-    }
+  if (name === 'обёртка user_input') {
+    console.log(`\n### ${name}\n${JSON.stringify(api.unwrapUserInput(input))}`);
     continue;
   }
   const out = api.renderMarkdown(input);
